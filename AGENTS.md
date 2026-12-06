@@ -79,6 +79,18 @@ Progress vs theater filter for crabjar development:
 
 **The filter isn't philosophical — it's:** What specific agent task is blocked or degraded without this? If you can't name it, it's theater.
 
+## Data Ownership
+
+The tooling record stays local on device and is the source of agent learning. Users own that data:
+
+- **Local-first**: No cloud analytics. Telemetry lives on the user's machine in formats they can read and manipulate.
+- **Inspectable**: The record format is documented and stable — users work directly with it, not through opaque APIs.
+- **Portable**: Export/import is first-class. Users move records between machines or share anonymized subsets without friction.
+- **Training-ready**: The local record feeds the fine-tuning pipeline (Unsloth, pesti) directly. Users train their own agents from their own usage patterns.
+- **No lock-in**: No proprietary formats. If a user leaves crabjar, they take their data with them.
+
+This isn't a privacy policy — it's an architectural constraint. Every feature that captures data must answer: can the user see it, change it, and take it?
+
 ## The Glass (Abstraction Boundary)
 
 The glass encloses crabjar's stable, depended-on substrate (guard, host-core, the exec pipeline); the concrete — integrations, wire representations, version-specific behavior — lives outside and is disposable. A good abstraction is one the outside can come and go through and the inside doesn't flinch.
