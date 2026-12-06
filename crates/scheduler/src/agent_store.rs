@@ -5,7 +5,7 @@ use chrono::Utc;
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-use crate::types::{CreateJobRequest, CronJob, JobStatus, UpdateJobRequest};
+use crate::agent_job::{CreateJobRequest, CronJob, JobStatus, UpdateJobRequest};
 
 /// Cron job store backed by `SQLite`.
 pub struct CronStore {

@@ -19,6 +19,9 @@ uuid = { workspace = true }
 # crabjar internal deps
 crabjar-guard = { path = "../guard" }
 crabjar-telemetry = { path = "../telemetry" }
+  reqwest = { workspace = true }
+  dirs = "6.0"
+  anyhow = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3.20"

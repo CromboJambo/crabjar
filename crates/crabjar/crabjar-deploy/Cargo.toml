@@ -15,3 +15,7 @@ categories.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "crabjar-deploy"
+path = "src/main.rs"

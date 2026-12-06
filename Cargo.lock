@@ -77,7 +77,7 @@ dependencies = [
 
 [[package]]
 name = "agent-context"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -139,7 +139,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "analyze-apk"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-common",
  "chrono",
@@ -151,7 +151,7 @@ dependencies = [
 
 [[package]]
 name = "analyze-common"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "serde",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "analyze-dotnet"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-common",
  "chrono",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "analyze-firmware"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-common",
  "chrono",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "analyze-har"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-common",
  "chrono",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "analyze-js"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-common",
  "chrono",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "analyze-native"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-common",
  "regex",
@@ -244,6 +244,12 @@ checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "anes"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
 name = "anstream"
@@ -1420,6 +1426,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cast"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
+
+[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1537,6 +1549,33 @@ dependencies = [
  "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "ciborium"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
+dependencies = [
+ "ciborium-io",
+ "ciborium-ll",
+ "serde",
+]
+
+[[package]]
+name = "ciborium-io"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
+
+[[package]]
+name = "ciborium-ll"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
+dependencies = [
+ "ciborium-io",
+ "half",
 ]
 
 [[package]]
@@ -2109,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "agent-context",
  "cargo-declared",
@@ -2154,7 +2193,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-analyze"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "analyze-apk",
  "analyze-common",
@@ -2176,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-app-teams"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2193,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-architecture"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "path-absolutize",
@@ -2236,17 +2275,21 @@ name = "crabjar-browser"
 version = "0.12.5"
 dependencies = [
  "anyhow",
+ "futures-util",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite 0.29.0",
  "tracing",
+ "tungstenite 0.29.0",
+ "uuid",
 ]
 
 [[package]]
 name = "crabjar-browser-vault"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -2295,6 +2338,7 @@ dependencies = [
 name = "crabjar-commit"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "crabjar-git",
  "serde",
  "serde_json",
@@ -2302,18 +2346,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "crabjar-commit-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "crabjar-commit",
- "crabjar-git",
- "serde_json",
-]
-
-[[package]]
 name = "crabjar-compress"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "insta",
  "regex",
@@ -2339,7 +2373,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-conductor"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -2369,24 +2403,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "crabjar-cron"
-version = "0.14.0"
+name = "crabjar-core-mcp"
+version = "0.14.1"
 dependencies = [
  "anyhow",
- "chrono",
- "dirs 6.0.0",
- "reqwest 0.13.5",
- "rusqlite",
+ "reqwest 0.12.28",
+ "rmcp",
+ "schemars 0.8.22",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
- "uuid",
+ "urlencoding",
 ]
 
 [[package]]
 name = "crabjar-delegation"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "reqwest 0.13.5",
@@ -2400,11 +2432,11 @@ dependencies = [
 
 [[package]]
 name = "crabjar-deploy"
-version = "0.14.0"
+version = "0.14.1"
 
 [[package]]
 name = "crabjar-durable-objects"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2419,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-email-smtp"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2436,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-exec"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "crabjar-memory",
@@ -2454,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-git"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "git2",
@@ -2497,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-guard"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -2566,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-host-agent"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2589,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-host-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2607,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-host-observe"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "crabjar-host-core",
@@ -2625,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-host-system"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "arboard",
  "chrono",
@@ -2643,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-host-webview"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2685,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-mcp-tool-registry"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "crabjar-tool-registry",
@@ -2699,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-memory"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2713,7 +2745,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-plugin"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2747,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-review"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "git2",
@@ -2762,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-sandbox"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "path-absolutize",
@@ -2778,11 +2810,14 @@ dependencies = [
 
 [[package]]
 name = "crabjar-scheduler"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
+ "anyhow",
  "chrono",
  "crabjar-guard",
  "crabjar-telemetry",
+ "dirs 6.0.0",
+ "reqwest 0.13.5",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2808,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-skills"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2819,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-ssh-bastion"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2844,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-structured-aux"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2859,7 +2894,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-telemetry"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bitcode",
@@ -2886,7 +2921,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-terminal"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2903,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-tool-binding"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "crabjar-skills",
  "crabjar-tool-registry",
@@ -2916,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-tool-registry"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "path-absolutize",
@@ -2934,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-train-dedup"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "clap",
@@ -2966,7 +3001,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-train-filewatcher"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "clap",
@@ -2983,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-train-secret-stripper"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "clap",
  "regex",
@@ -3020,7 +3055,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-vision"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3036,7 +3071,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-web-extract"
-version = "0.14.0"
+version = "0.1.0"
 dependencies = [
  "pdf-extract",
  "reqwest 0.13.5",
@@ -3064,7 +3099,7 @@ dependencies = [
 
 [[package]]
 name = "crabjar-worker"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3233,6 +3268,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f97d3416d5337d15c4b0d78c8c91df922ca143f57ec20e2d1c188333047ef04"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "criterion"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2b12d017a929603d80db1831cd3a24082f8137ce19c69e6447f54f5fc8d692f"
+dependencies = [
+ "anes",
+ "cast",
+ "ciborium",
+ "clap",
+ "criterion-plot",
+ "is-terminal",
+ "itertools 0.10.5",
+ "num-traits",
+ "once_cell",
+ "oorandom",
+ "plotters",
+ "rayon",
+ "regex",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "tinytemplate",
+ "walkdir",
+]
+
+[[package]]
+name = "criterion-plot"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b50826342786a51a89e2da3a28f1c32b06e387201bc2d19791f622c673706b1"
+dependencies = [
+ "cast",
+ "itertools 0.10.5",
 ]
 
 [[package]]
@@ -3627,10 +3698,6 @@ name = "deltae"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5729f5117e208430e437df2f4843f5e5952997175992d1414f94c57d61e270b4"
-
-[[package]]
-name = "deploy"
-version = "0.14.0"
 
 [[package]]
 name = "der"
@@ -5488,7 +5555,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-wrapper"
-version = "0.14.0"
+version = "0.14.1"
 
 [[package]]
 name = "hermit-abi"
@@ -5572,7 +5639,7 @@ dependencies = [
 
 [[package]]
 name = "home-lab-topology"
-version = "0.1.0"
+version = "0.14.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5582,7 +5649,7 @@ dependencies = [
 
 [[package]]
 name = "host-graph"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5600,7 +5667,7 @@ dependencies = [
 
 [[package]]
 name = "host-mqtt"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5618,7 +5685,7 @@ dependencies = [
 
 [[package]]
 name = "host-screen"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6165,6 +6232,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "is-terminal"
+version = "0.4.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
+dependencies = [
+ "hermit-abi",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "is-wsl"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6179,6 +6257,15 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+
+[[package]]
+name = "itertools"
+version = "0.10.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0fd2260e829bddf4cb6ea802289de2f86d6a7a690192fbe91b3f46e0f2c8473"
+dependencies = [
+ "either",
+]
 
 [[package]]
 name = "itertools"
@@ -6327,18 +6414,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "portable-atomic",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kdeconnect-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rmcp",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -7756,6 +7831,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "oorandom"
+version = "11.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
+
+[[package]]
 name = "open"
 version = "5.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7900,7 +7981,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orchestrator"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "agent-context",
  "anyhow",
@@ -8297,11 +8378,12 @@ dependencies = [
 
 [[package]]
 name = "pesti-structural"
-version = "0.1.4"
+version = "0.14.1"
 dependencies = [
  "ahash",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -8309,6 +8391,7 @@ dependencies = [
 name = "pesti-structural-tokenizer"
 version = "0.1.5"
 dependencies = [
+ "criterion",
  "serde",
  "serde_json",
  "syn 2.0.119",
@@ -8386,6 +8469,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "phone-mcp"
+version = "0.14.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "rmcp",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -8502,6 +8598,34 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "plotters"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5aeb6f403d7a4911efb1e33402027fc44f29b5bf6def3effcc22d7bb75f2b747"
+dependencies = [
+ "num-traits",
+ "plotters-backend",
+ "plotters-svg",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "plotters-backend"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df42e13c12958a16b3f7f4386b9ab1f3e7933914ecea48da7139435263a4172a"
+
+[[package]]
+name = "plotters-svg"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51bae2ac328883f7acdfea3d66a7c35751187f870bc81f94563733a154d7a670"
+dependencies = [
+ "plotters-backend",
+]
 
 [[package]]
 name = "png"
@@ -10668,7 +10792,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skill-process-management"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -10682,7 +10806,7 @@ dependencies = [
 
 [[package]]
 name = "skill-reference-store"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -10697,7 +10821,7 @@ dependencies = [
 
 [[package]]
 name = "skill-script-runner"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "ignore",
@@ -10738,7 +10862,7 @@ dependencies = [
 
 [[package]]
 name = "slow-friend"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "chrono",
  "serde",
@@ -10906,20 +11030,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssh-file-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "rmcp",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "ssh2",
- "tokio",
-]
-
-[[package]]
 name = "ssh-key"
 version = "0.7.0-rc.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10944,18 +11054,6 @@ dependencies = [
  "ssh-cipher",
  "ssh-encoding",
  "zeroize",
-]
-
-[[package]]
-name = "ssh2"
-version = "0.9.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c85be00ec7fc67b19b590c6eb3cfb03c9ab663923fa8bdd18b7e1ba3a414a210"
-dependencies = [
- "bitflags 2.13.2",
- "libc",
- "libssh2-sys",
- "parking_lot",
 ]
 
 [[package]]
@@ -11664,6 +11762,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinytemplate"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be4d6b5f19ff7664e8c98d03e2139cb510db9b0a60b55f8e8709b689d939b6bc"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11796,7 +11904,9 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
+ "native-tls",
  "tokio",
+ "tokio-native-tls",
  "tungstenite 0.29.0",
 ]
 
@@ -12201,6 +12311,7 @@ dependencies = [
  "http",
  "httparse",
  "log",
+ "native-tls",
  "rand 0.9.5",
  "sha1 0.10.7",
  "thiserror 2.0.21",
@@ -12391,7 +12502,7 @@ dependencies = [
 
 [[package]]
 name = "universal-structure"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "object 0.36.7",
  "pesti-structural-tokenizer",
@@ -12579,7 +12690,7 @@ dependencies = [
 
 [[package]]
 name = "vm-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -14175,8 +14286,6 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 [[package]]
 name = "xattr"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d1526bbe5aaeb5eb06885f4d987bcdfa5e23187055de9b83fe00156a821fabc"
 dependencies = [
  "libc",
 ]
@@ -14369,7 +14478,7 @@ dependencies = [
 
 [[package]]
 name = "zed-acp-bridge"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "agent-context",
  "chrono",
@@ -14385,7 +14494,7 @@ dependencies = [
 
 [[package]]
 name = "zed-acp-server"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "chrono",

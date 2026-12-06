@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use tokio::time::{Duration, sleep};
 
-use crate::store::CronStore;
+use crate::agent_store::CronStore;
 
 /// Scheduler that periodically checks for due cron jobs.
 pub struct CronScheduler {
@@ -53,7 +53,7 @@ impl CronScheduler {
     }
 
     /// Check if a job is due to run.
-    fn is_due(&self, job: &crate::types::CronJob, now: &DateTime<Utc>) -> bool {
+    fn is_due(&self, job: &crate::agent_job::CronJob, now: &DateTime<Utc>) -> bool {
         // Simplified: if no next_run_at or next_run_at is in the past, it's due
         match &job.next_run_at {
             Some(next) => *now >= *next,
@@ -62,7 +62,7 @@ impl CronScheduler {
     }
 
     /// Execute a job by submitting it to conductor.
-    async fn execute_job(&self, job: &crate::types::CronJob) -> Result<()> {
+    async fn execute_job(&self, job: &crate::agent_job::CronJob) -> Result<()> {
         println!(
             "[cron] Executing job {} ({})",
             job.id,

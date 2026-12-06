@@ -9,3 +9,7 @@ crabjar-git = { path = "../crabjar-git" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+clap = { workspace = true }
+[[bin]]
+name = "crabjar-commit"
+path = "src/main.rs"

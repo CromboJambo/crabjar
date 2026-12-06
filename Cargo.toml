@@ -61,8 +61,6 @@ members = [
     "crates/crabjar/crabjar-git",
     # Commit message generation from git diffs
     "crates/crabjar/crabjar-commit",
-    # CLI tool for commit message generation and staging
-    "crates/crabjar/crabjar-commit-cli",
     # Kanban orchestrator — maps inputs to hermes agent kanban operations
     "crates/crabjar/crabjar-kanban-orchestrator",
     # Home-lab topology definitions (shared with home-lab repo)
@@ -87,9 +85,9 @@ members = [
     "crates/code-audit",
     "crates/crabjar/crabjar-code-audit-mcp",
     "crates/universal-structure",
-    "crates/email-smtp", "crates/crabjar/crabjar-web-extract", "crates/crabjar/crabjar-browser", "crates/crabjar/crabjar-memory", "crates/crabjar/crabjar-delegation", "crates/crabjar/crabjar-cron", "crates/crabjar/crabjar-homeassistant", "crates/crabjar/crabjar-deploy",
+    "crates/email-smtp", "crates/crabjar/crabjar-web-extract", "crates/crabjar/crabjar-browser", "crates/crabjar/crabjar-memory", "crates/crabjar/crabjar-delegation", "crates/crabjar/crabjar-homeassistant", "crates/crabjar/crabjar-deploy",
     # Performance benchmarks for execution pipeline
-    "crates/benchmarks", "crates/crabjar/hermes-wrapper", "crates/crabjar/deploy",
+    "crates/benchmarks", "crates/crabjar/hermes-wrapper",
     # KDE Connect MCP server for phone file access
     "mcps/phone-mcp",
     # SSH-based file access MCP for phone
