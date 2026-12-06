@@ -1,12 +1,14 @@
 # crabjar
 
-An execution framework where agents calibrate their own confidence, test their assumptions against reality, and build knowledge through relationships rather than flat assertions.
+The tooling layer agents want to use instead of boring Python tools. Structured Rust tools with execution gating, trust layers, and observability built in — consumed by any agent (Hermes, Codex, rig, whatever) through CLI JSON, MCP, or SSE.
 
-Multi-agent orchestration with execution gating, trust layers, and knowledge compression. Full tool parity with Hermes Agent — 25/25 core tools implemented natively in Rust.
+When an agent doesn't have its own harness, crabjar is the place you put it: full execution loop with guard, memory, and LLM access.
+
+The flywheel: great Rust tools → agents use them → telemetry captures how → that data trains better agents → repeat.
 
 ## The Idea
 
-Agents make mistakes. They're overconfident when they should be uncertain. Current systems either trust everything the agent says or require human review for every action — neither scales.
+The current agent ecosystem runs on a pile of Python scripts and shell commands — fragile, slow to start, no type safety, inconsistent output. Crabjar is the Rust alternative agents actually want to call: structured JSON contracts, execution gating before anything touches the system, and observability that captures how tools are used so the next generation of agents learns from it.
 
 Crabjar measures confidence empirically:
 - **Trust layers** (0-3) are earned through execution history, not declared by the agent

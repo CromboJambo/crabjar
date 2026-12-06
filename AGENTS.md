@@ -2,7 +2,7 @@
 
 ## Project Scope
 
-**In scope:** Multi-agent orchestration framework with execution gating, trust layers, semantic decision-making (JEV), knowledge compression, and evidence-based worker promotion. Drop-in replacement for Hermes Agent.
+**In scope:** The tooling layer agents want to use instead of boring Python tools. Structured Rust tools (guard, memory, orchestrator, analysis toolkit) consumed by any agent through CLI JSON, MCP, or SSE. Dual-mode: infrastructure layer for agents with their own harness (Hermes, Codex, rig), and fallback runtime for agents without one. The flywheel: great Rust tools → agents use them → telemetry captures how → that data trains better agents → repeat.
 
 **Not in scope:**
 - LLM inference engine (that's pesti/llm-workspace)
@@ -64,14 +64,20 @@ For crate-level details, use `ls` on the crate directory or read its `AGENTS.md`
 
 Progress vs theater filter for crabjar development:
 
-**The North Star:** Does this move crabjar closer to being a drop-in replacement for Hermes Agent? If yes → progress. If no → theater (unless it unblocks something that does).
+**The North Star:** Does this make crabjar's tools better for the agents that consume them? Agents are the customers — tool quality over agent UX. The flywheel (great tools → usage → telemetry → better agents) is the measure of progress.
+
+**Priority order:**
+1. **Tool quality** — structured output, reliability, speed. This is what makes agents choose crabjar over Python scripts.
+2. **Observability** — telemetry isn't overhead, it's the learning signal. Capture how tools are used.
+3. **Interoperability** — MCP, CLI JSON, SSE. Other harnesses need to consume these tools easily.
+4. **Reliability** — guard, type safety, structured errors. The selling point against Python.
 
 **For any tool/lib/MCP/API/feature asking for attention:**
-1. Does crabjar currently fail because it lacks this? If yes → progress. If no → theater.
-2. Does this make a specific existing crabjar feature work better/faster/smaller? If yes → measure it. If no → theater.
-3. Is someone actually waiting on crabjar to do X that only this enables? If yes → progress. If no → theater.
+1. Does an agent actually need this to do its job? If yes → progress. If no → theater.
+2. Does this make a specific existing crabjar tool better/faster/more reliable? If yes → measure it. If no → theater.
+3. Does this improve the telemetry/learning loop? If yes → progress. If no → lower priority.
 
-**The filter isn't philosophical — it's:** What specific crabjar capability is blocked without this? If you can't name it, it's theater.
+**The filter isn't philosophical — it's:** What specific agent task is blocked or degraded without this? If you can't name it, it's theater.
 
 ## The Glass (Abstraction Boundary)
 
