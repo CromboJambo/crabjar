@@ -19,7 +19,7 @@ The best way to understand a system is to push it past its limits and see where 
 
 Knowledge isn't facts stored in rows. It's relationships between things. Crabjar stores knowledge as a graph — nodes (facts, patterns, rules) connected by edges (supports, contradicts, derived_from). You find what matters by following connections, not searching keywords.
 
-The tooling record stays local on device and is the source of agent learning. Users own that data — inspect it, modify it, export it, train on it. No cloud analytics, no proprietary formats, no telemetry leaving the machine without permission.
+The tooling record stays local on device and is the source of agent learning. Users own that data — inspect it, modify it, export it, train on it. Nothing phones home: no analytics server, no "help us improve" checkbox, no opt-out needed because there's nothing to opt out of. If you connect the pipeline to training, your observations train your models. If not, they just sit there — yours.
 
 ## Quick Start
 

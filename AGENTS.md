@@ -83,13 +83,13 @@ Progress vs theater filter for crabjar development:
 
 The tooling record stays local on device and is the source of agent learning. Users own that data:
 
-- **Local-first**: No cloud analytics. Telemetry lives on the user's machine in formats they can read and manipulate.
+- **No cloud**: Nothing phones home. No analytics server, no "help us improve" checkbox, no opt-out needed because there's nothing to opt out of. The data either stays on the user's machine or goes where they explicitly send it (their own Unsloth instance, their own model, their choice).
+- **Optional training**: If the user chooses to connect the pipeline to training, great. If not, observations just accumulate locally — a record of what happened, usable however they want. No pressure, no nudge.
 - **Inspectable**: The record format is documented and stable — users work directly with it, not through opaque APIs.
-- **Portable**: Export/import is first-class. Users move records between machines or share anonymized subsets without friction.
-- **Training-ready**: The local record feeds the fine-tuning pipeline (Unsloth, pesti) directly. Users train their own agents from their own usage patterns.
+- **Portable**: Export/import is first-class. Users move records between machines or share subsets without friction.
 - **No lock-in**: No proprietary formats. If a user leaves crabjar, they take their data with them.
 
-This isn't a privacy policy — it's an architectural constraint. Every feature that captures data must answer: can the user see it, change it, and take it?
+This isn't a privacy policy — it's an architectural constraint. Every feature that captures data must answer: can the user see it, change it, and take it? And the default answer to "does this send anything anywhere?" is no.
 
 ## The Glass (Abstraction Boundary)
 
