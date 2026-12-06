@@ -1,0 +1,17 @@
+[package]
+name = "crabjar-setup"
+version = "0.1.0"
+edition = "2024"
+description = "TUI wizard for integrating Hermes Agent with CrabJar MCP tools"
+
+[[bin]]
+name = "crabjar-setup"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
+tokio = { workspace = true, features = ["process"] }

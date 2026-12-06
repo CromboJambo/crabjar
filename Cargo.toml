@@ -9,6 +9,7 @@ members = [
     "crates/crabjar/tool_registry",
     "vm/axum-mux",
     "crates/crabjar/crabjar-architecture",
+    "crates/crabjar/crabjar-setup",
     "crates/podman",
     "crates/artifact",
     # Analysis toolkit
@@ -326,4 +327,3 @@ serial_test.workspace = true
 
 [patch.crates-io]
 xattr = { path = "patches/xattr-0.2.3" }
-
