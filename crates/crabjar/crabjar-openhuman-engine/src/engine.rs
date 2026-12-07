@@ -135,24 +135,29 @@ impl OpenHumanEngine {
             )));
         }
 
-        // Find openhuman-cli binary
-        let cli_path = std::env::var("OPENHUMAN_CLI_PATH")
-            .or_else(|_| {
-                which::which("openhuman-cli")
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .map_err(|_| ())
-            })
-            .or_else(|_| {
-                which::which("openhuman")
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .map_err(|_| ())
-            })
-            .map_err(|_| {
-                EngineError::Config(
-                    "openhuman-cli not found. Set OPENHUMAN_CLI_PATH or install openhuman."
-                        .into(),
-                )
-            })?;
+        // Find openhuman-core binary (config > env var > PATH)
+        let cli_path = match config.cli_path.clone() {
+            Some(path) => path,
+            None => std::env::var("OPENHUMAN_CLI_PATH")
+                .or_else(|_| {
+                    which::which("openhuman-core")
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .or_else(|_| {
+                    which::which("openhuman-cli")
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .or_else(|_| {
+                    which::which("openhuman")
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .map_err(|_| {
+                    EngineError::Config(
+                        "openhuman-core not found. Set OPENHUMAN_CLI_PATH or config.cli_path."
+                            .into(),
+                    )
+                })?,
+        };
 
         info!(cli_path = %cli_path, "Located OpenHuman CLI");
 
@@ -164,102 +169,94 @@ impl OpenHumanEngine {
 
     /// Run a turn by spawning openhuman-cli as a subprocess.
     #[instrument(skip_all)]
+    /// Execute a turn by invoking `openhuman-core call --method openhuman.agent_chat`.
+    #[instrument(skip_all)]
     async fn run_turn_subprocess(&self, input: TurnInput) -> Result<TurnOutput, EngineError> {
         let turn_id = input.turn_id.unwrap_or_else(Uuid::new_v4);
         let start = Instant::now();
 
-        info!(turn_id = %turn_id, "Starting OpenHuman turn via subprocess");
+        info!(turn_id = %turn_id, "Starting OpenHuman turn via CLI call");
 
-        // Build the command
-        // openhuman-cli run --workspace <dir> --model <model> "<objective>"
-        let mut cmd = Command::new(&self.cli_path);
-        cmd.arg("run")
-            .arg("--workspace")
-            .arg(&self.config.workspace)
-            .arg("--model")
-            .arg(&self.config.provider.model)
-            .arg("--output-format")
-            .arg("json");
-
-        // Build the prompt from objective + context
+        // Build the params JSON for openhuman.agent_chat
         let mut prompt = input.objective.clone();
         if let Some(ctx) = &input.context {
             prompt.push_str("\n\nContext:\n");
             prompt.push_str(ctx);
         }
-        cmd.arg(prompt);
 
-        // Set working directory and environment
+        let params = serde_json::json!({
+            "message": prompt,
+        });
+
+        // Build the command: openhuman-core call --method openhuman.agent_chat --params '<json>'
+        let mut cmd = Command::new(&self.cli_path);
+        cmd.arg("call")
+            .arg("--method")
+            .arg("openhuman.agent_chat")
+            .arg("--params")
+            .arg(params.to_string());
+
+        // Set working directory
         cmd.current_dir(&self.config.workspace);
+
+        // Configure provider via environment variables
+        cmd.env("OPENHUMAN_DEFAULT_MODEL", &self.config.provider.model);
+        cmd.env("OPENHUMAN_WORKSPACE", &self.config.workspace);
         if let Some(api_key) = &self.config.provider.api_key {
-            cmd.env("OPENHUMAN_API_KEY", api_key);
+            cmd.env("OPENAI_API_KEY", api_key);
         }
-        cmd.env("OPENHUMAN_ENDPOINT", &self.config.provider.endpoint);
 
         // Spawn with timeout
-        debug!(turn_id = %turn_id, "Spawning OpenHuman CLI process");
-        
+        debug!(turn_id = %turn_id, "Spawning openhuman-core call process");
+
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(input.timeout_secs),
             cmd.output(),
         )
         .await
         .map_err(|_| EngineError::MaxStepsExceeded { max_steps: input.timeout_secs })?
-        .map_err(|e| EngineError::Runtime(format!("Failed to spawn openhuman-cli: {}", e)))?;
+        .map_err(|e| EngineError::Runtime(format!("Failed to spawn openhuman-core: {}", e)))?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
         let exit_code = output.status.code();
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            warn!(turn_id = %turn_id, exit_code = ?exit_code, "OpenHuman CLI failed");
+            warn!(turn_id = %turn_id, exit_code = ?exit_code, "openhuman-core call failed");
             return Err(EngineError::Runtime(format!(
-                "openhuman-cli exited with {:?}: {}",
+                "openhuman-core exited with {:?}: {}",
                 exit_code, stderr.trim()
             )));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        
-        // Try to parse structured JSON output from OpenHuman
+
+        // Parse OpenHuman's JSON response format:
+        // { "logs": [...], "result": { ... actual response ... } }
         let response = match serde_json::from_str::<serde_json::Value>(&stdout) {
             Ok(json) => {
-                // Extract response and tool calls from structured output
-                let response_text = json["response"]
-                    .as_str()
-                    .or_else(|| json["output"].as_str())
-                    .unwrap_or(&stdout)
-                    .to_string();
+                // Extract the result field (contains the actual chat response)
+                let result_val = &json["result"];
 
-                let tool_calls: Vec<ToolCallRecord> = json["tool_calls"]
-                    .as_array()
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|tc| {
-                                Some(ToolCallRecord {
-                                    tool_name: tc["name"].as_str()?.to_string(),
-                                    arguments: tc["arguments"].clone(),
-                                    result_preview: tc["result"]
-                                        .as_str()
-                                        .unwrap_or("")
-                                        .chars()
-                                        .take(200)
-                                        .collect(),
-                                    duration_ms: tc["duration_ms"].as_u64().unwrap_or(0),
-                                    guard_approved: true, // Phase 1: trust OpenHuman's gate
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let tokens_used = json["tokens_used"].as_u64();
+                // The result could be a string or an object with content/message fields
+                let response_text = if let Some(s) = result_val.as_str() {
+                    s.to_string()
+                } else if let Some(content) = result_val["content"].as_str() {
+                    content.to_string()
+                } else if let Some(message) = result_val["message"].as_str() {
+                    message.to_string()
+                } else if let Some(text) = result_val["text"].as_str() {
+                    text.to_string()
+                } else {
+                    // Fallback: serialize the whole result
+                    serde_json::to_string_pretty(result_val).unwrap_or_else(|_| stdout.trim().to_string())
+                };
 
                 TurnOutput {
                     turn_id,
                     response: response_text,
-                    tool_calls,
-                    tokens_used,
+                    tool_calls: vec![], // Phase 1: no tool call extraction from CLI output
+                    tokens_used: None,  // Phase 1: not exposed via CLI
                     duration_ms,
                     exit_code,
                 }
@@ -280,7 +277,6 @@ impl OpenHumanEngine {
         info!(
             turn_id = %turn_id,
             duration_ms = response.duration_ms,
-            tool_calls = response.tool_calls.len(),
             "OpenHuman turn completed"
         );
 

@@ -20,13 +20,15 @@
 //! the license boundary clean (no linking). Direct linking in Phase 2
 //! produces an AGPL-3.0 combined work.
 
+pub mod adapter;
 pub mod config;
 pub mod engine;
 pub mod error;
 pub mod guard_bridge;
 pub mod telemetry_bridge;
 
-pub use config::EngineConfig;
+pub use adapter::{OpenHumanWorkItemRunner, WorkItemResult, WorkItemStatus};
+pub use config::{EngineConfig, ProviderConfig};
 pub use engine::{AgentEngine, EngineMetadata, OpenHumanEngine, ToolCallRecord, TurnInput, TurnOutput};
 pub use error::EngineError;
 

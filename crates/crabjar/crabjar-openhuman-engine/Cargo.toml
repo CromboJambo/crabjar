@@ -16,9 +16,15 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 which = { workspace = true }
+clap = { version = "4", features = ["derive", "env"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Phase 2: direct linking (uncomment when rusqlite version conflict resolved)
 # openhuman-embed = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+
+[[bin]]
+name = "crabjar-openhuman-engine-test"
+path = "src/bin/engine-test.rs"
