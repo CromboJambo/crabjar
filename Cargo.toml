@@ -92,7 +92,7 @@ members = [
     # KDE Connect MCP server for phone file access
     "mcps/phone-mcp",
     # SSH-based file access MCP for phone
-     "crates/crabjar/crabjar-exec", "crates/crabjar/crabjar-vision", "crates/crabjar/crabjar-browser-vault",
+     "crates/crabjar/crabjar-exec", "crates/crabjar/crabjar-vision", "crates/crabjar/crabjar-browser-vault", "crates/crabjar/crabjar-openhuman-engine",
 ]
 
 resolver = "2"
@@ -223,6 +223,9 @@ serial_test = "3.2.0"
 # Fix xattr ENOATTR issue on newer glibc (Ubuntu 26+)
 xattr = "1.7"
 libc = "0.2.191"
+
+# OpenHuman execution engine (GPL-3.0, compatible with AGPL-3.0)
+openhuman-embed = { git = "https://github.com/tinyhumansai/openhuman", branch = "main" }
 
 [profile.profiling]
 inherits = "release"

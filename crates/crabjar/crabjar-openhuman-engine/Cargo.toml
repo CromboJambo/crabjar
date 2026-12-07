@@ -1,0 +1,24 @@
+[package]
+name = "crabjar-openhuman-engine"
+version = "0.1.0"
+edition = "2024"
+description = "OpenHuman execution engine integration for CrabJar with guard-layer wrapping"
+license = "AGPL-3.0-only"
+
+[dependencies]
+# Core utils
+async-trait = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+which = { workspace = true }
+
+# Phase 2: direct linking (uncomment when rusqlite version conflict resolved)
+# openhuman-embed = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
