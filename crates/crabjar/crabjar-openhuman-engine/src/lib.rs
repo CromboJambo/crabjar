@@ -24,6 +24,7 @@ pub mod adapter;
 pub mod config;
 pub mod engine;
 pub mod error;
+pub mod config_gen;
 pub mod guard_bridge;
 pub mod telemetry_bridge;
 

@@ -30,6 +30,8 @@ use uuid::Uuid;
 
 use crate::config::EngineConfig;
 use crate::error::EngineError;
+use crate::guard_bridge::{GuardBridge, TrustLevel};
+use crate::telemetry_bridge::TelemetryBridge;
 
 /// Input for a single agent turn.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +45,11 @@ pub struct TurnInput {
     /// Turn identifier (auto-generated if None).
     pub turn_id: Option<Uuid>,
 
+    /// Thread ID for conversation continuity across turns.
+    /// When provided, OpenHuman maintains conversation state and the agent
+    /// has access to prior messages in this thread.
+    pub thread_id: Option<String>,
+
     /// Timeout for this turn in seconds.
     pub timeout_secs: u64,
 }
@@ -53,12 +60,20 @@ impl TurnInput {
             objective: objective.into(),
             context: None,
             turn_id: Some(Uuid::new_v4()),
+            thread_id: None,
             timeout_secs: 300,
         }
     }
 
     pub fn with_context(mut self, context: impl Into<String>) -> Self {
         self.context = Some(context.into());
+        self
+    }
+
+    /// Set the thread ID for conversation continuity.
+    /// Use the same thread_id across multiple turns to maintain context.
+    pub fn with_thread_id(mut self, thread_id: impl Into<String>) -> Self {
+        self.thread_id = Some(thread_id.into());
         self
     }
 }
@@ -73,6 +88,8 @@ pub struct TurnOutput {
     pub duration_ms: u64,
     /// Exit code from the OpenHuman process.
     pub exit_code: Option<i32>,
+    /// Thread ID for this conversation (same as input if provided).
+    pub thread_id: Option<String>,
 }
 
 /// Record of a tool call made during a turn.
@@ -113,6 +130,10 @@ pub struct OpenHumanEngine {
     config: EngineConfig,
     /// Path to the openhuman-cli binary.
     cli_path: String,
+    /// Telemetry bridge for DAGR observability.
+    telemetry: Option<TelemetryBridge>,
+    /// Guard bridge for trust/annealing enforcement.
+    guard: Option<GuardBridge>,
 }
 
 impl OpenHumanEngine {
@@ -161,45 +182,86 @@ impl OpenHumanEngine {
 
         info!(cli_path = %cli_path, "Located OpenHuman CLI");
 
+        // Initialize telemetry bridge if configured
+        let telemetry = config.telemetry_sink.as_ref().map(|sink| {
+            info!(sink = %sink, "Initializing telemetry bridge");
+            TelemetryBridge::new(sink)
+        });
+
+        // Initialize guard bridge if enabled
+        let guard = if config.enable_guard_bridge {
+            let scope = config.guard_scope.clone();
+            info!(scope = %scope, "Initializing guard bridge");
+            Some(GuardBridge::new(scope))
+        } else {
+            None
+        };
+
         Ok(Self {
             config,
             cli_path,
+            telemetry,
+            guard,
         })
     }
 
     /// Run a turn by spawning openhuman-cli as a subprocess.
-    #[instrument(skip_all)]
-    /// Execute a turn by invoking `openhuman-core call --method openhuman.agent_chat`.
+    ///
+    /// Uses `openhuman.inference_agent_chat` with an ephemeral route to avoid
+    /// requiring TinyHumans cloud sign-in. The ephemeral route carries the
+    /// inference URL and API key directly in the request params.
     #[instrument(skip_all)]
     async fn run_turn_subprocess(&self, input: TurnInput) -> Result<TurnOutput, EngineError> {
         let turn_id = input.turn_id.unwrap_or_else(Uuid::new_v4);
         let start = Instant::now();
 
-        info!(turn_id = %turn_id, "Starting OpenHuman turn via CLI call");
+        // Record turn start in telemetry
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_turn_start(&turn_id, input.thread_id.as_deref());
+        }
 
-        // Build the params JSON for openhuman.agent_chat
+        info!(turn_id = %turn_id, "Starting OpenHuman turn via inference_agent_chat");
+
+        // Build the prompt
         let mut prompt = input.objective.clone();
         if let Some(ctx) = &input.context {
             prompt.push_str("\n\nContext:\n");
             prompt.push_str(ctx);
         }
 
-        let params = serde_json::json!({
+        // Build params for openhuman.inference_agent_chat with ephemeral route.
+        // This method accepts inference_url + api_key directly, bypassing the
+        // need for a signed-in TinyHumans session.
+        let mut params = serde_json::json!({
             "message": prompt,
+            "model_override": self.config.provider.model,
         });
 
-        // Build the command: openhuman-core call --method openhuman.agent_chat --params '<json>'
+        // Pass thread_id for conversation continuity
+        if let Some(thread_id) = &input.thread_id {
+            params["thread_id"] = serde_json::json!(thread_id);
+        }
+
+        // If we have an inference URL (e.g., local llama.cpp endpoint), use ephemeral route
+        if !self.config.provider.endpoint.is_empty() {
+            params["inference_url"] = serde_json::json!(&self.config.provider.endpoint);
+            if let Some(api_key) = &self.config.provider.api_key {
+                params["api_key"] = serde_json::json!(api_key);
+            }
+        }
+
+        // Build the command
         let mut cmd = Command::new(&self.cli_path);
         cmd.arg("call")
             .arg("--method")
-            .arg("openhuman.agent_chat")
+            .arg("openhuman.inference_agent_chat")
             .arg("--params")
             .arg(params.to_string());
 
         // Set working directory
         cmd.current_dir(&self.config.workspace);
 
-        // Configure provider via environment variables
+        // Configure provider via environment variables (fallback for non-ephemeral routes)
         cmd.env("OPENHUMAN_DEFAULT_MODEL", &self.config.provider.model);
         cmd.env("OPENHUMAN_WORKSPACE", &self.config.workspace);
         if let Some(api_key) = &self.config.provider.api_key {
@@ -223,6 +285,19 @@ impl OpenHumanEngine {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             warn!(turn_id = %turn_id, exit_code = ?exit_code, "openhuman-core call failed");
+            
+            // Record error in telemetry
+            if let Some(telemetry) = &self.telemetry {
+                telemetry.record_error(&turn_id, &stderr.trim());
+            }
+            
+            // Record failure in guard
+            if let Some(guard) = &self.guard {
+                if let Some(thread_id) = &input.thread_id {
+                    guard.record_turn_failure(thread_id);
+                }
+            }
+            
             return Err(EngineError::Runtime(format!(
                 "openhuman-core exited with {:?}: {}",
                 exit_code, stderr.trim()
@@ -259,6 +334,7 @@ impl OpenHumanEngine {
                     tokens_used: None,  // Phase 1: not exposed via CLI
                     duration_ms,
                     exit_code,
+                    thread_id: input.thread_id.clone(),
                 }
             }
             Err(_) => {
@@ -270,9 +346,27 @@ impl OpenHumanEngine {
                     tokens_used: None,
                     duration_ms,
                     exit_code,
+                    thread_id: input.thread_id.clone(),
                 }
             }
         };
+
+        // Record turn completion in telemetry
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_turn_end(
+                &turn_id,
+                response.tokens_used,
+                true,
+                response.duration_ms,
+            );
+        }
+
+        // Record success in guard (for annealing)
+        if let Some(guard) = &self.guard {
+            if let Some(thread_id) = &input.thread_id {
+                guard.record_turn_success(thread_id);
+            }
+        }
 
         info!(
             turn_id = %turn_id,
@@ -307,5 +401,38 @@ impl AgentEngine for OpenHumanEngine {
     async fn shutdown(&self) -> Result<(), EngineError> {
         info!("Shutting down OpenHumanEngine (no persistent state in subprocess mode)");
         Ok(())
+    }
+}
+
+impl OpenHumanEngine {
+    /// Check if a tool call is approved by the guard layer.
+    pub async fn check_tool_call(
+        &self,
+        thread_id: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<(), EngineError> {
+        match &self.guard {
+            Some(guard) => guard.check_action(thread_id, tool_name, arguments, true).await,
+            None => Ok(()), // Guard disabled
+        }
+    }
+
+    /// Get current trust level for a session.
+    pub fn get_trust_level(&self, thread_id: &str) -> TrustLevel {
+        match &self.guard {
+            Some(guard) => guard.get_trust_level(thread_id),
+            None => TrustLevel::Trusted, // Default to trusted if guard disabled
+        }
+    }
+
+    /// Get telemetry bridge for external access.
+    pub fn telemetry(&self) -> Option<&TelemetryBridge> {
+        self.telemetry.as_ref()
+    }
+
+    /// Get guard bridge for external access.
+    pub fn guard(&self) -> Option<&GuardBridge> {
+        self.guard.as_ref()
     }
 }
