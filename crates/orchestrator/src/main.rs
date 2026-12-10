@@ -1208,6 +1208,8 @@ struct AppState {
     event_channel: EventChannel,
     process_registry: Arc<Mutex<process_management::ProcessRegistry>>,
     mcp_pool: Arc<Mutex<mcp_client::McpPool>>,
+    /// Discovery daemon handle (kept alive for the lifetime of the server).
+    mcp_discovery_daemon: Option<mcp_client::McpDiscoveryDaemon>,
 }
 
 /// Handler for recent_events — queries the knowledge store.
@@ -1880,6 +1882,19 @@ async fn run_http_server(bind: SocketAddr) -> anyhow::Result<()> {
     // Initialize MCP client pool from config file (Stage 1 of MCP integration)
     let mcp_pool = initialize_mcp_pool(&crabjar_root).await;
 
+    // Start MCP discovery daemon (Phase 3: Dynamic Tool Discovery)
+    // Polls every 5 minutes for tool changes and syncs to ToolRegistry DB
+    let mcp_discovery_daemon = if !mcp_pool.lock().await.is_empty() {
+        let registry_path = crabjar_root.join("tool_registry/tool_registry.db");
+        Some(mcp_client::McpDiscoveryDaemon::start(
+            Arc::clone(&mcp_pool),
+            std::time::Duration::from_secs(300), // 5 minute interval
+            Some(registry_path),
+        ))
+    } else {
+        None
+    };
+
     // Shared state across request handlers
     let state = AppState {
         store: Arc::new(std::sync::Mutex::new(store)),
@@ -1891,6 +1906,7 @@ async fn run_http_server(bind: SocketAddr) -> anyhow::Result<()> {
         event_channel: event_channel.clone(),
         process_registry: Arc::new(Mutex::new(process_management::ProcessRegistry::new())),
         mcp_pool,
+        mcp_discovery_daemon,
     };
 
     // Spawn SSE subscriber cleanup task (#18 security finding)

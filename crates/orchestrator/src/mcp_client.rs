@@ -127,6 +127,7 @@ impl McpClient {
     /// Call a tool on this MCP server.
     ///
     /// `tool_name` should be the raw tool name (without server prefix).
+    /// Validates arguments against the tool's input schema before sending.
     /// Returns the text content of the result.
     pub async fn call_tool(
         &mut self,
@@ -134,6 +135,11 @@ impl McpClient {
         arguments: serde_json::Value,
     ) -> Result<String, McpError> {
         let timeout = Duration::from_secs(self.config.timeout_secs);
+
+        // Validate args against the tool's input schema if we have it cached
+        if let Some(tool) = self.tools.iter().find(|t| t.name.as_ref() == tool_name) {
+            validate_args_against_schema(tool_name, &arguments, &tool.input_schema)?;
+        }
 
         // Build params using the constructor (needs 'static, so own the string)
         let mut params = CallToolRequestParams::new(tool_name.to_string());
@@ -245,16 +251,24 @@ impl McpPool {
     /// Call a tool by its prefixed name.
     ///
     /// Returns the text result from the MCP server.
+    /// If the tool is not found, includes fuzzy suggestions in the error.
     pub async fn call_tool(
         &self,
         prefixed_name: &str,
         arguments: serde_json::Value,
     ) -> Result<(String, String), McpError> {
-        let (server_name, raw_tool_name) = self
-            .tool_registry
-            .get(prefixed_name)
-            .ok_or_else(|| McpError::ToolNotFound(prefixed_name.to_string()))?
-            .clone();
+        let (server_name, raw_tool_name) = match self.tool_registry.get(prefixed_name) {
+            Some(entry) => entry.clone(),
+            None => {
+                // Provide fuzzy suggestions for the closest matching tools
+                let available: Vec<String> = self.tool_registry.keys().cloned().collect();
+                let suggestions = fuzzy_match_tool(prefixed_name, &available, 3);
+                return Err(McpError::ToolNotFound {
+                    name: prefixed_name.to_string(),
+                    suggestions,
+                });
+            }
+        };
 
         let client = self
             .clients
@@ -317,8 +331,10 @@ pub enum McpError {
     AlreadyConnected(String),
     /// Server is not connected.
     NotConnected(String),
-    /// Tool not found in registry.
-    ToolNotFound(String),
+    /// Tool not found in registry (includes fuzzy suggestions).
+    ToolNotFound { name: String, suggestions: Vec<String> },
+    /// Arguments failed schema validation before tool call.
+    SchemaValidationFailed { tool: String, errors: Vec<String> },
 }
 
 impl std::fmt::Display for McpError {
@@ -333,12 +349,354 @@ impl std::fmt::Display for McpError {
             }
             Self::AlreadyConnected(name) => write!(f, "MCP server already connected: {}", name),
             Self::NotConnected(name) => write!(f, "MCP server not connected: {}", name),
-            Self::ToolNotFound(name) => write!(f, "MCP tool not found: {}", name),
+            Self::ToolNotFound { name, suggestions } => {
+                if suggestions.is_empty() {
+                    write!(f, "MCP tool not found: {}", name)
+                } else {
+                    write!(
+                        f,
+                        "MCP tool not found: {}. Did you mean: {}?",
+                        name,
+                        suggestions.join(", ")
+                    )
+                }
+            }
+            Self::SchemaValidationFailed { tool, errors } => {
+                write!(f, "Schema validation failed for '{}': {}", tool, errors.join("; "))
+            }
         }
     }
 }
 
 impl std::error::Error for McpError {}
+
+/// Compute Levenshtein distance between two strings.
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let (m, n) = (a_chars.len(), b_chars.len());
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+
+    let mut prev: Vec<usize> = (0..=n).collect();
+    let mut curr: Vec<usize> = vec![0; n + 1];
+
+    for i in 1..=m {
+        curr[0] = i;
+        for j in 1..=n {
+            let cost = if a_chars[i - 1] == b_chars[j - 1] { 0 } else { 1 };
+            curr[j] = (prev[j] + 1)
+                .min(curr[j - 1] + 1)
+                .min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+
+    prev[n]
+}
+
+/// Find the closest matching tool names using Levenshtein distance.
+/// Returns up to `max_suggestions` tools within a reasonable edit distance.
+pub fn fuzzy_match_tool(query: &str, available_tools: &[String], max_suggestions: usize) -> Vec<String> {
+    if query.is_empty() || available_tools.is_empty() {
+        return Vec::new();
+    }
+
+    let threshold = (query.len() / 2).max(2); // Allow up to half the length as edits, min 2
+
+    let mut scored: Vec<(usize, &String)> = available_tools
+        .iter()
+        .map(|tool| {
+            let dist = levenshtein(query.to_lowercase().as_str(), tool.to_lowercase().as_str());
+            (dist, tool)
+        })
+        .filter(|(dist, _)| *dist <= threshold)
+        .collect();
+
+    scored.sort_by_key(|(dist, _)| *dist);
+    scored
+        .into_iter()
+        .take(max_suggestions)
+        .map(|(_, tool)| tool.clone())
+        .collect()
+}
+
+/// Validate arguments against a tool's JSON Schema input_schema.
+/// Performs lightweight validation: checks required fields are present and
+/// top-level types match (object, string, number, boolean, array).
+/// Returns Ok(()) if valid, or Err with a list of validation errors.
+pub fn validate_args_against_schema(
+    tool_name: &str,
+    arguments: &serde_json::Value,
+    input_schema: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), McpError> {
+    let mut errors = Vec::new();
+
+    // Check if arguments is an object when schema expects one
+    let args_obj = match arguments {
+        serde_json::Value::Object(map) => map,
+        _ => return Ok(()), // Non-object args; be lenient
+    };
+
+    // Check required fields
+    if let Some(required) = input_schema.get("required") {
+        if let Some(required_arr) = required.as_array() {
+            for req_val in required_arr {
+                if let Some(req_field) = req_val.as_str() {
+                    if !args_obj.contains_key(req_field) {
+                        errors.push(format!("missing required field '{}'", req_field));
+                    }
+                }
+            }
+        }
+    }
+
+    // Check types of provided fields against schema properties
+    if let Some(properties) = input_schema.get("properties").and_then(|v| v.as_object()) {
+        for (field_name, field_value) in args_obj.iter() {
+            if let Some(prop_schema) = properties.get(field_name) {
+                if let Some(expected_type) = prop_schema.get("type").and_then(|t| t.as_str()) {
+                    let actual_type_ok = match expected_type {
+                        "string" => field_value.is_string(),
+                        "number" | "integer" => field_value.is_number(),
+                        "boolean" => field_value.is_boolean(),
+                        "array" => field_value.is_array(),
+                        "object" => field_value.is_object(),
+                        _ => true, // Unknown type in schema; skip validation
+                    };
+                    if !actual_type_ok {
+                        errors.push(format!(
+                            "field '{}' expected type '{}', got {}",
+                            field_name,
+                            expected_type,
+                            json_type_name(field_value)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(McpError::SchemaValidationFailed {
+            tool: tool_name.to_string(),
+            errors,
+        })
+    }
+}
+
+fn json_type_name(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
+
+/// Background discovery daemon that periodically refreshes tool lists from connected MCP servers.
+/// Optionally syncs discovered tools to a ToolRegistry database.
+#[derive(Clone)]
+pub struct McpDiscoveryDaemon {
+    /// Interval between discovery polls.
+    interval: Duration,
+    /// Handle to cancel the background task (shared via Arc for Clone).
+    cancel_handle: Option<Arc<tokio::sync::watch::Sender<bool>>>,
+}
+
+impl McpDiscoveryDaemon {
+    /// Start a discovery daemon that polls the given pool for tool changes.
+    ///
+    /// The daemon spawns a background tokio task that every `interval`:
+    /// 1. Re-queries each connected MCP server for its current tool list
+    /// 2. Diffs against the pool's cached registry
+    /// 3. Updates the pool with new/removed tools
+    /// 4. Syncs changes to the ToolRegistry DB if provided (marked source="mcp")
+    pub fn start(
+        pool: Arc<Mutex<McpPool>>,
+        interval: Duration,
+        registry_path: Option<PathBuf>,
+    ) -> Self {
+        let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
+
+        tokio::spawn(async move {
+            loop {
+                // Wait for either the interval to elapse or cancellation
+                let should_stop = tokio::select! {
+                    _ = tokio::time::sleep(interval) => false,
+                    _ = cancel_rx.changed() => *cancel_rx.borrow(),
+                };
+
+                if should_stop {
+                    info!("MCP discovery daemon stopped");
+                    break;
+                }
+
+                // Perform discovery round
+                let mut pool_guard = pool.lock().await;
+                let servers: Vec<String> = pool_guard.clients.keys().cloned().collect();
+
+                for server_name in servers {
+                    if let Some(client_arc) = pool_guard.clients.get(&server_name).cloned() {
+                        match Self::refresh_server_tools(&mut pool_guard, &server_name, client_arc).await {
+                            Ok((added, removed)) => {
+                                if !added.is_empty() || !removed.is_empty() {
+                                    info!(
+                                        server = %server_name,
+                                        added = ?added,
+                                        removed = ?removed,
+                                        "MCP tool list changed"
+                                    );
+
+                                    // Sync changes to ToolRegistry DB if configured
+                                    if let Some(ref reg_path) = registry_path {
+                                        Self::sync_registry_changes(reg_path, &added, &removed);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                warn!(server = %server_name, error = %e, "Failed to refresh MCP tools");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        Self {
+            interval,
+            cancel_handle: Some(Arc::new(cancel_tx)),
+        }
+    }
+
+    /// Sync tool additions/removals to the ToolRegistry database.
+    fn sync_registry_changes(registry_path: &PathBuf, added: &[String], removed: &[String]) {
+        if let Ok(conn) = rusqlite::Connection::open(registry_path) {
+            let registry = crabjar_tool_registry::ToolRegistry::new(&conn);
+            if registry.init().is_err() {
+                return;
+            }
+
+            // Unregister removed tools
+            for tool_name in removed {
+                if let Err(e) = registry.unregister_tool(tool_name) {
+                    warn!(tool = %tool_name, error = %e, "Failed to unregister MCP tool from registry");
+                }
+            }
+
+            // Register added tools (marked as source="mcp")
+            for tool_name in added {
+                let metadata = serde_json::json!({
+                    "source": "mcp",
+                    "discovered_at": chrono::Utc::now().to_rfc3339()
+                })
+                .to_string();
+
+                if let Err(e) = registry.register_tool(
+                    tool_name,
+                    "mcp",
+                    &format!("MCP tool: {}", tool_name),
+                    "{}", // Schema populated at call time from MCP server
+                    "auto",
+                    1,    // Trust layer 1 (external)
+                    0.8,  // Moderate confidence for auto-discovered tools
+                    &metadata,
+                ) {
+                    warn!(tool = %tool_name, error = %e, "Failed to register MCP tool in registry");
+                }
+            }
+        } else {
+            debug!("ToolRegistry DB not available at {:?}; skipping sync", registry_path);
+        }
+    }
+
+    /// Refresh tool list for a single server and update the pool registry.
+    async fn refresh_server_tools(
+        pool: &mut McpPool,
+        server_name: &str,
+        client_arc: Arc<Mutex<McpClient>>,
+    ) -> Result<(Vec<String>, Vec<String>), McpError> {
+        let mut client = client_arc.lock().await;
+
+        // Re-discover tools from the server
+        let new_tools = Self::discover_tools_from_client(&client).await?;
+        let new_tool_names: Vec<String> = new_tools.iter().map(|t| t.name.to_string()).collect();
+
+        // Compute diff against current registry for this server
+        let sanitized_server = pool.sanitize_name(server_name);
+        let current_prefixed: Vec<String> = pool
+            .tool_registry
+            .iter()
+            .filter(|(_, (s, _))| s == server_name)
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        let new_prefixed: Vec<String> = new_tool_names
+            .iter()
+            .map(|t| format!("{}_{}", sanitized_server, t))
+            .collect();
+
+        let added: Vec<String> = new_prefixed
+            .iter()
+            .filter(|n| !current_prefixed.contains(n))
+            .cloned()
+            .collect();
+        let removed: Vec<String> = current_prefixed
+            .iter()
+            .filter(|n| !new_prefixed.contains(n))
+            .cloned()
+            .collect();
+
+        if added.is_empty() && removed.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+
+        // Update registry: remove stale entries, add new ones
+        pool.tool_registry
+            .retain(|_, (s, _)| s != server_name);
+        for tool in &new_tools {
+            let prefixed_name = format!("{}_{}", sanitized_server, tool.name.to_string());
+            pool.tool_registry
+                .insert(prefixed_name, (server_name.to_string(), tool.name.to_string()));
+        }
+
+        // Update the client's cached tools
+        client.tools = new_tools;
+
+        Ok((added, removed))
+    }
+
+    /// Discover tools from a connected client.
+    async fn discover_tools_from_client(client: &McpClient) -> Result<Vec<rmcp::model::Tool>, McpError> {
+        let peer = client.service.peer();
+        let list_result = peer
+            .list_all_tools()
+            .await
+            .map_err(|e| McpError::ToolDiscoveryFailed(e.to_string()))?;
+        Ok(list_result)
+    }
+
+    /// Stop the discovery daemon.
+    pub fn stop(&mut self) {
+        if let Some(tx) = &self.cancel_handle {
+            let _ = tx.send(true);
+        }
+    }
+}
+
+impl Drop for McpDiscoveryDaemon {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -401,10 +759,86 @@ mod tests {
 
     #[tokio::test]
     async fn test_mcp_error_display() {
-        let err = McpError::ToolNotFound("test_tool".to_string());
+        let err = McpError::ToolNotFound {
+            name: "test_tool".to_string(),
+            suggestions: vec!["test_tools".to_string()],
+        };
         assert!(err.to_string().contains("test_tool"));
 
         let err = McpError::Timeout("server1".to_string(), "tool1".to_string());
         assert!(err.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn test_levenshtein_distance() {
+        assert_eq!(levenshtein("kitten", "sitting"), 3);
+        assert_eq!(levenshtein("", "abc"), 3);
+        assert_eq!(levenshtein("abc", ""), 3);
+        assert_eq!(levenshtein("same", "same"), 0);
+    }
+
+    #[test]
+    fn test_fuzzy_match_tool() {
+        let tools = vec![
+            "fs_read".to_string(),
+            "fs_write".to_string(),
+            "db_query".to_string(),
+            "db_insert".to_string(),
+        ];
+
+        // Close match
+        let suggestions = fuzzy_match_tool("fs_readd", &tools, 3);
+        assert!(suggestions.contains(&"fs_read".to_string()));
+
+        // No close match
+        let suggestions = fuzzy_match_tool("xyz_nonexistent", &tools, 3);
+        assert!(suggestions.is_empty());
+
+        // Multiple matches sorted by distance
+        let suggestions = fuzzy_match_tool("db_qry", &tools, 3);
+        assert!(suggestions.contains(&"db_query".to_string()));
+    }
+
+    #[test]
+    fn test_validate_args_against_schema() {
+        use serde_json::json;
+
+        let schema = json!({
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": {"type": "string"},
+                "encoding": {"type": "string"}
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        // Valid args
+        let valid = json!({"path": "/tmp/test.txt", "encoding": "utf-8"});
+        assert!(validate_args_against_schema("test_tool", &valid, &schema).is_ok());
+
+        // Missing required field
+        let missing_required = json!({"encoding": "utf-8"});
+        let result = validate_args_against_schema("test_tool", &missing_required, &schema);
+        assert!(result.is_err());
+        match result {
+            Err(McpError::SchemaValidationFailed { errors, .. }) => {
+                assert!(errors.iter().any(|e| e.contains("missing required field 'path'")));
+            }
+            _ => panic!("Expected SchemaValidationFailed"),
+        }
+
+        // Wrong type
+        let wrong_type = json!({"path": 123});
+        let result = validate_args_against_schema("test_tool", &wrong_type, &schema);
+        assert!(result.is_err());
+        match result {
+            Err(McpError::SchemaValidationFailed { errors, .. }) => {
+                assert!(errors.iter().any(|e| e.contains("expected type 'string'")));
+            }
+            _ => panic!("Expected SchemaValidationFailed"),
+        }
     }
 }
