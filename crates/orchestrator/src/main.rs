@@ -18,6 +18,8 @@ use std::net::SocketAddr;
 mod backend;
 mod clarify;
 mod lm_studio_client;
+mod mcp_client;
+mod mcp_server;
 mod process_management;
 mod session_search;
 mod tools;
@@ -33,8 +35,39 @@ use tokio::io::AsyncBufReadExt;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tower_http::cors::CorsLayer;
+use clap::{Parser, Subcommand};
 use tracing::{error, info, warn};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
+
+// ---------------------------------------------------------------------------
+// CLI argument parsing
+// ---------------------------------------------------------------------------
+
+#[derive(Parser)]
+#[command(
+    name = "orchestrator",
+    about = "Crabjar ACP Orchestrator — agent execution and inference backend"
+)]
+struct CliArgs {
+    #[command(subcommand)]
+    command: Option<SubCommand>,
+}
+
+#[derive(Subcommand)]
+enum SubCommand {
+    /// Start the HTTP/SSE API server (default behavior)
+    Serve {
+        /// Bind address for the HTTP server
+        #[arg(long, default_value = "127.0.0.1:3000")]
+        bind: SocketAddr,
+    },
+    /// Run as an MCP stdio server — exposes typestate lifecycle as MCP tools
+    McpStdio {
+        /// Working directory for the agent context
+        #[arg(long, default_value = ".")]
+        workdir: String,
+    },
+}
 
 /// Represents the incoming request to run a command.
 #[derive(Debug, Deserialize)]
@@ -869,6 +902,7 @@ async fn handle_chat(
                 &args,
                 Arc::clone(&state.store),
                 Arc::clone(&state.process_registry),
+                &state.mcp_pool,
             )
             .await;
             results.push(format!(
@@ -1058,6 +1092,7 @@ async fn execute_tool_call(
     args: &[String],
     store: Arc<std::sync::Mutex<Store>>,
     process_registry: Arc<Mutex<process_management::ProcessRegistry>>,
+    mcp_pool: &Arc<Mutex<mcp_client::McpPool>>,
 ) -> Result<String, String> {
     // Validate tool name to prevent path traversal and injection (#16 security finding)
     if !validate_tool_name(function_name) {
@@ -1131,6 +1166,26 @@ async fn execute_tool_call(
         }
     }
 
+    // --- MCP routing (Stage 1): check if tool is provided by an MCP server ---
+    {
+        let pool = mcp_pool.lock().await;
+        if !pool.is_empty() && pool.find_server_for_tool(function_name).is_some() {
+            // Convert positional args to a JSON array for MCP tool call
+            let json_args = serde_json::Value::Array(
+                args.iter().map(|a| serde_json::Value::String(a.clone())).collect(),
+            );
+            match pool.call_tool(function_name, json_args).await {
+                Ok((server_name, result)) => {
+                    return Ok(format!("[MCP:{}] {}", server_name, result));
+                }
+                Err(e) => {
+                    tracing::warn!("MCP tool call failed for '{}': {}", function_name, e);
+                    // Fall through to local tool execution as fallback
+                }
+            }
+        }
+    }
+
     // --- Fallback: built-in tool dispatch (backward compatibility) ---
     let ctx = tools::ToolContext {
         store: store.clone(),
@@ -1152,6 +1207,7 @@ struct AppState {
     target_scope: crabjar_guard::Scope,
     event_channel: EventChannel,
     process_registry: Arc<Mutex<process_management::ProcessRegistry>>,
+    mcp_pool: Arc<Mutex<mcp_client::McpPool>>,
 }
 
 /// Handler for recent_events — queries the knowledge store.
@@ -1685,6 +1741,74 @@ async fn load_tls_config() -> Option<axum_server::tls_rustls::RustlsConfig> {
     }
 }
 
+/// Initialize the MCP client pool from configuration file.
+///
+/// Reads `config/mcp_servers.json` from crabjar_root if it exists.
+/// Format: `{ "servers": [ { "name": "...", "command": "...", "args": [...], "cwd": "...", "timeout_secs": N } ] }`
+/// Returns an empty pool on any error (graceful degradation).
+async fn initialize_mcp_pool(crabjar_root: &std::path::Path) -> Arc<Mutex<mcp_client::McpPool>> {
+    let config_path = crabjar_root.join("config/mcp_servers.json");
+
+    if !config_path.exists() {
+        info!("No MCP server config found at {:?}; starting with empty pool", config_path);
+        return Arc::new(Mutex::new(mcp_client::McpPool::new()));
+    }
+
+    let config_content = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("Failed to read MCP config {:?}: {}", config_path, e);
+            return Arc::new(Mutex::new(mcp_client::McpPool::new()));
+        }
+    };
+
+    #[derive(Debug, serde::Deserialize)]
+    struct McpConfigFile {
+        servers: Vec<McpServerEntry>,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct McpServerEntry {
+        name: String,
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        cwd: Option<String>,
+        #[serde(default = "default_timeout")]
+        timeout_secs: u64,
+    }
+
+    fn default_timeout() -> u64 {
+        30
+    }
+
+    let config: McpConfigFile = match serde_json::from_str(&config_content) {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("Failed to parse MCP config {:?}: {}", config_path, e);
+            return Arc::new(Mutex::new(mcp_client::McpPool::new()));
+        }
+    };
+
+    let mut pool = mcp_client::McpPool::new();
+    for entry in &config.servers {
+        let cfg = mcp_client::McpServerConfig {
+            name: entry.name.clone(),
+            command: entry.command.clone().into(),
+            args: entry.args.clone(),
+            cwd: entry.cwd.as_ref().map(std::path::PathBuf::from),
+            timeout_secs: entry.timeout_secs,
+        };
+        match pool.connect(cfg).await {
+            Ok(()) => info!("MCP server '{}' connected", entry.name),
+            Err(e) => warn!("Failed to connect MCP server '{}': {}", entry.name, e),
+        }
+    }
+
+    Arc::new(Mutex::new(pool))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Initialize tracing for structured logging.
@@ -1693,6 +1817,24 @@ async fn main() -> anyhow::Result<()> {
         .with(EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()))
         .init();
 
+    let cli = CliArgs::parse();
+
+    match cli.command.unwrap_or(SubCommand::Serve {
+        bind: "127.0.0.1:3000".parse().unwrap(),
+    }) {
+        SubCommand::McpStdio { workdir } => {
+            info!("Starting MCP stdio server with workdir: {}", workdir);
+            mcp_server::run_stdio_server()
+                .await
+                .map_err(|e| anyhow::anyhow!("MCP stdio server error: {}", e))?;
+            Ok(())
+        }
+        SubCommand::Serve { bind } => run_http_server(bind).await,
+    }
+}
+
+/// Runs the HTTP/SSE API server on the given bind address.
+async fn run_http_server(bind: SocketAddr) -> anyhow::Result<()> {
     // Database configuration — mirror-lab paths are optional overrides
     let crabjar_root = std::env::var("CRABJAR_ROOT")
         .map(std::path::PathBuf::from)
@@ -1723,6 +1865,9 @@ async fn main() -> anyhow::Result<()> {
     let event_channel: EventChannel =
         Arc::new(tokio::sync::Mutex::new(SseSubscriptionManager::new(100)));
 
+    // Initialize MCP client pool from config file (Stage 1 of MCP integration)
+    let mcp_pool = initialize_mcp_pool(&crabjar_root).await;
+
     // Shared state across request handlers
     let state = AppState {
         store: Arc::new(std::sync::Mutex::new(store)),
@@ -1733,6 +1878,7 @@ async fn main() -> anyhow::Result<()> {
         target_scope,
         event_channel: event_channel.clone(),
         process_registry: Arc::new(Mutex::new(process_management::ProcessRegistry::new())),
+        mcp_pool,
     };
 
     // Spawn SSE subscriber cleanup task (#18 security finding)
@@ -1777,8 +1923,8 @@ async fn main() -> anyhow::Result<()> {
         rate_limit_middleware,
     ));
 
-    // Bind to localhost:3000.
-    let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
+    // Bind to the configured address.
+    let addr = bind;
 
     // Load TLS configuration if configured (#12 security finding)
     let tls_acceptor = load_tls_config().await;
