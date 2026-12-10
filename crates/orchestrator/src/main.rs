@@ -29,13 +29,13 @@ use backend::InferenceBackend;
 use lm_studio_client::UnslothStudioClient;
 
 use axum::middleware;
+use clap::{Parser, Subcommand};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tower_http::cors::CorsLayer;
-use clap::{Parser, Subcommand};
 use tracing::{error, info, warn};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
@@ -420,7 +420,11 @@ async fn handle_run(
                 }
             };
 
-            let from_state = if retry_count == 0 { "Planning" } else { "Recovery" };
+            let from_state = if retry_count == 0 {
+                "Planning"
+            } else {
+                "Recovery"
+            };
             let _ = tx
                 .send(AcpResponse::StateTransition {
                     from: from_state.into(),
@@ -466,10 +470,7 @@ async fn handle_run(
                         .await;
                     let _ = tx
                         .send(AcpResponse::Error {
-                            error: format!(
-                                "Guard denied execution of '{}': {}",
-                                tool, reason
-                            ),
+                            error: format!("Guard denied execution of '{}': {}", tool, reason),
                         })
                         .await;
                     let _ = tx
@@ -496,7 +497,9 @@ async fn handle_run(
                     Err(e) => {
                         let error = typestate::AgentError::Execution(format!(
                             "Failed to spawn '{}' (step {}): {}",
-                            tool, step_idx + 1, e
+                            tool,
+                            step_idx + 1,
+                            e
                         ));
                         let error_session = executing.fail(error);
 
@@ -612,10 +615,7 @@ async fn handle_run(
                     Some(status) if status.success() => {
                         let result = typestate::ExecutionResult::success(
                             uuid::Uuid::new_v4(),
-                            format!(
-                                "Step {} ({}) exited with code 0",
-                                step_idx + 1, tool
-                            ),
+                            format!("Step {} ({}) exited with code 0", step_idx + 1, tool),
                         );
                         executing.record_result(result);
                     }
@@ -623,7 +623,9 @@ async fn handle_run(
                         // Non-zero exit — execution failed.
                         let error = typestate::AgentError::Execution(format!(
                             "Step {} ({}) exited with code: {}",
-                            step_idx + 1, tool, status
+                            step_idx + 1,
+                            tool,
+                            status
                         ));
                         let error_session = executing.fail(error);
 
@@ -643,7 +645,8 @@ async fn handle_run(
                                     to: "Error".into(),
                                     detail: format!(
                                         "step {} exited with code {}, recovering",
-                                        step_idx + 1, status
+                                        step_idx + 1,
+                                        status
                                     ),
                                 })
                                 .await;
@@ -681,7 +684,8 @@ async fn handle_run(
                         // Process wait failed.
                         let error = typestate::AgentError::Execution(format!(
                             "Failed to wait for process (step {}): {}",
-                            step_idx + 1, tool
+                            step_idx + 1,
+                            tool
                         ));
                         let done = executing.fail(error).abort();
                         let _ = tx
@@ -690,7 +694,8 @@ async fn handle_run(
                                 to: "Done".into(),
                                 detail: format!(
                                     "failed to wait for step {} ({})",
-                                    step_idx + 1, tool
+                                    step_idx + 1,
+                                    tool
                                 ),
                             })
                             .await;
@@ -698,7 +703,8 @@ async fn handle_run(
                             .send(AcpResponse::Error {
                                 error: format!(
                                     "Failed to wait for process (step {}): {}",
-                                    step_idx + 1, tool
+                                    step_idx + 1,
+                                    tool
                                 ),
                             })
                             .await;
@@ -737,11 +743,7 @@ async fn handle_run(
                         steps.len(),
                         retry_count + 1
                     ),
-                    evidence: verifying
-                        .results
-                        .iter()
-                        .map(|r| r.output.clone())
-                        .collect(),
+                    evidence: verifying.results.iter().map(|r| r.output.clone()).collect(),
                 };
                 let done = verifying.accept(outcome);
                 let _ = tx
@@ -758,7 +760,11 @@ async fn handle_run(
                     "Typestate session {} exported to memory: {} transitions, goal: {}",
                     export.session_id,
                     export.transitions.len(),
-                    export.goal.as_ref().map(|g| g.summary.clone()).unwrap_or_default()
+                    export
+                        .goal
+                        .as_ref()
+                        .map(|g| g.summary.clone())
+                        .unwrap_or_default()
                 );
 
                 // Log the full transition history for auditability.
@@ -1085,8 +1091,9 @@ fn validate_tool_name(name: &str) -> bool {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-/// Resolve and execute a tool call via the tool registry, falling back to
-/// the built-in tool dispatch for backward compatibility.
+/// Execute a tool call using the Stage 3 dispatch priority (spec 5.2):
+/// built-in → MCP server → tool registry DB, with fuzzy-match suggestions
+/// on unknown tools.
 async fn execute_tool_call(
     function_name: &str,
     args: &[String],
@@ -1099,7 +1106,33 @@ async fn execute_tool_call(
         warn!(tool = %function_name, "Invalid tool name rejected");
         return Err(format!("Invalid tool name: {}", function_name));
     }
-    // --- Attempt tool registry resolution first ---
+    // --- Stage 3 dispatch priority (spec 5.2): built-in → MCP → registry ---
+
+    // 1. Built-in dispatch — always available, zero latency.
+    if tools::is_builtin(function_name) {
+        let ctx = tools::ToolContext {
+            store: store.clone(),
+            process_registry,
+        };
+        return tools::execute(function_name, args, &ctx).await;
+    }
+
+    // 2. MCP server routing — dynamic, schema-validated (spec 5.3).
+    //    Positional typestate args are converted to named JSON arguments via
+    //    the tool's cached input schema before dispatch. Errors propagate:
+    //    a known MCP tool must not silently re-execute as something else.
+    {
+        let pool = mcp_pool.lock().await;
+        if pool.has_tool(function_name) {
+            let (server_name, result) = pool
+                .call_tool_positional(function_name, args)
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(format!("[MCP:{}] {}", server_name, result));
+        }
+    }
+
+    // 3. Tool registry DB binaries — fallback for legacy tools (spec 5.2).
     let project_root = std::env::var("CRABJAR_ROOT")
         .map(std::path::PathBuf::from)
         .or_else(|_| std::env::current_dir())
@@ -1145,7 +1178,7 @@ async fn execute_tool_call(
         false
     };
 
-    // If a registered tool exists and is available, use it; otherwise fall through to built-in dispatch
+    // If a registered tool exists and is available, execute it via the guard gate.
     if tool_available {
         // Validate: check if binary is actually present
         let binary_path = validation
@@ -1166,32 +1199,26 @@ async fn execute_tool_call(
         }
     }
 
-    // --- MCP routing (Stage 1): check if tool is provided by an MCP server ---
+    // 4. Unknown tool → Err with fuzzy suggestions from all known sources.
+    let mut candidates = tools::builtin_tool_names();
     {
         let pool = mcp_pool.lock().await;
-        if !pool.is_empty() && pool.find_server_for_tool(function_name).is_some() {
-            // Convert positional args to a JSON array for MCP tool call
-            let json_args = serde_json::Value::Array(
-                args.iter().map(|a| serde_json::Value::String(a.clone())).collect(),
-            );
-            match pool.call_tool(function_name, json_args).await {
-                Ok((server_name, result)) => {
-                    return Ok(format!("[MCP:{}] {}", server_name, result));
-                }
-                Err(e) => {
-                    tracing::warn!("MCP tool call failed for '{}': {}", function_name, e);
-                    // Fall through to local tool execution as fallback
-                }
-            }
-        }
+        candidates.extend(pool.list_tools().into_iter().map(|(name, _)| name));
     }
+    candidates.extend(discovered_tools);
+    candidates.sort();
+    candidates.dedup();
 
-    // --- Fallback: built-in tool dispatch (backward compatibility) ---
-    let ctx = tools::ToolContext {
-        store: store.clone(),
-        process_registry,
-    };
-    tools::execute(function_name, args, &ctx).await
+    let suggestions = mcp_client::fuzzy_match_tool(function_name, &candidates, 3);
+    if suggestions.is_empty() {
+        Err(format!("Unknown tool: {}", function_name))
+    } else {
+        Err(format!(
+            "Unknown tool: {}. Did you mean: {}?",
+            function_name,
+            suggestions.join(", ")
+        ))
+    }
 }
 
 /// Shared state for Axum handlers.
@@ -1752,7 +1779,10 @@ async fn initialize_mcp_pool(crabjar_root: &std::path::Path) -> Arc<Mutex<mcp_cl
     let config_path = crabjar_root.join("config/mcp_servers.json");
 
     if !config_path.exists() {
-        info!("No MCP server config found at {:?}; starting with empty pool", config_path);
+        info!(
+            "No MCP server config found at {:?}; starting with empty pool",
+            config_path
+        );
         return Arc::new(Mutex::new(mcp_client::McpPool::new()));
     }
 

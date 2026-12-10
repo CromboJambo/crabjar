@@ -36,12 +36,62 @@ pub struct ToolContext {
     pub process_registry: Arc<Mutex<crate::process_management::ProcessRegistry>>,
 }
 
+/// Built-in tool names, kept in sync with [`execute`]'s match arms.
+///
+/// Used by the orchestrator's dispatch priority (spec 5.2, Stage 3): built-ins
+/// are checked first for zero-latency dispatch, and their names seed the
+/// fuzzy-match suggestions on unknown-tool errors. The `ha_*` family
+/// (homeassistant) is dynamic and handled by [`is_builtin`] directly.
+const BUILTIN_TOOLS: &[&str] = &[
+    "run_command",
+    "search_logs",
+    "recent_events",
+    "by_source",
+    "web_search",
+    "memory",
+    "delegate_task",
+    "execute_code",
+    "clarify",
+    "session_search",
+    "process_manage",
+    "browser_exec",
+    "browser_login",
+    "browser_vault",
+    "manage_catalog",
+    "react_to_message",
+    "video_analyze",
+    "read_file",
+    "write_file",
+    "patch",
+    "search_files",
+    "terminal",
+    "skills_list",
+    "skill_view",
+    "skill_manage",
+];
+
+/// True if `name` is a built-in tool dispatched by [`execute`].
+pub fn is_builtin(name: &str) -> bool {
+    BUILTIN_TOOLS.contains(&name) || name.starts_with("ha_")
+}
+
+/// All built-in tool names (for unknown-tool fuzzy suggestions).
+pub fn builtin_tool_names() -> Vec<String> {
+    BUILTIN_TOOLS.iter().map(|s| (*s).to_string()).collect()
+}
+
 /// Execute a tool by name with the given arguments.
 pub async fn execute(
     function_name: &str,
     args: &[String],
     ctx: &ToolContext,
 ) -> Result<String, String> {
+    // Drift guard: every name reaching dispatch should be in BUILTIN_TOOLS.
+    debug_assert!(
+        is_builtin(function_name),
+        "BUILTIN_TOOLS drift: '{}' missing from the list",
+        function_name
+    );
     match function_name {
         "run_command" => run_command::handle(args).await,
         "search_logs" => search_logs::handle(args, ctx).await,

@@ -31,8 +31,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::model::{CallToolRequestParams, ContentBlock};
-use rmcp::transport::TokioChildProcess;
 use rmcp::serve_client;
+use rmcp::transport::TokioChildProcess;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
@@ -109,7 +109,9 @@ impl McpClient {
     }
 
     /// Discover all tools available from this MCP server.
-    async fn discover_tools(service: &McpClientService) -> Result<Vec<rmcp::model::Tool>, McpError> {
+    async fn discover_tools(
+        service: &McpClientService,
+    ) -> Result<Vec<rmcp::model::Tool>, McpError> {
         let peer = service.peer();
         let list_result = peer
             .list_all_tools()
@@ -128,6 +130,9 @@ impl McpClient {
     ///
     /// `tool_name` should be the raw tool name (without server prefix).
     /// Validates arguments against the tool's input schema before sending.
+    /// `arguments` must be a JSON object of named parameters — positional
+    /// typestate args must be converted first via [`McpPool::call_tool_positional`]
+    /// (spec 5.3). Non-object arguments are rejected, not silently dropped.
     /// Returns the text content of the result.
     pub async fn call_tool(
         &mut self,
@@ -141,19 +146,35 @@ impl McpClient {
             validate_args_against_schema(tool_name, &arguments, &tool.input_schema)?;
         }
 
-        // Build params using the constructor (needs 'static, so own the string)
+        // Build params using the constructor (needs 'static, so own the string).
+        // MCP `arguments` is a JSON object; anything else cannot be sent. Fail
+        // loudly instead of silently dropping — the old behavior invoked tools
+        // with zero arguments when callers passed arrays.
         let mut params = CallToolRequestParams::new(tool_name.to_string());
-        if let serde_json::Value::Object(map) = arguments {
-            params.arguments = Some(map);
+        match arguments {
+            serde_json::Value::Object(map) => params.arguments = Some(map),
+            other => {
+                return Err(McpError::ArgumentConversionFailed {
+                    tool: tool_name.to_string(),
+                    reason: format!(
+                        "expected a JSON object of named arguments, got {}; \
+                         positional args must be converted via call_tool_positional",
+                        json_type_name(&other)
+                    ),
+                });
+            }
         }
 
-        let result = tokio::time::timeout(
-            timeout,
-            self.service.peer().call_tool(params),
-        )
-        .await
-        .map_err(|_| McpError::Timeout(self.config.name.clone(), tool_name.to_string()))?
-        .map_err(|e| McpError::CallFailed(self.config.name.clone(), tool_name.to_string(), e.to_string()))?;
+        let result = tokio::time::timeout(timeout, self.service.peer().call_tool(params))
+            .await
+            .map_err(|_| McpError::Timeout(self.config.name.clone(), tool_name.to_string()))?
+            .map_err(|e| {
+                McpError::CallFailed(
+                    self.config.name.clone(),
+                    tool_name.to_string(),
+                    e.to_string(),
+                )
+            })?;
 
         // Extract text content from the result
         let text = Self::extract_text_content(&result.content);
@@ -171,7 +192,6 @@ impl McpClient {
             .collect::<Vec<_>>()
             .join("\n")
     }
-
 }
 
 /// Pool of MCP client connections.
@@ -212,7 +232,8 @@ impl McpPool {
                 .insert(prefixed_name, (name.clone(), tool.name.to_string()));
         }
 
-        self.clients.insert(name.clone(), Arc::new(Mutex::new(client)));
+        self.clients
+            .insert(name.clone(), Arc::new(Mutex::new(client)));
         Ok(())
     }
 
@@ -222,8 +243,7 @@ impl McpPool {
             // The client is dropped here; the RunningService's DropGuard
             // handles cancellation of the underlying process.
             // Remove tools from registry
-            self.tool_registry
-                .retain(|_, (server, _)| server != name);
+            self.tool_registry.retain(|_, (server, _)| server != name);
             Ok(())
         } else {
             Err(McpError::NotConnected(name.to_string()))
@@ -237,7 +257,9 @@ impl McpPool {
 
     /// Find which server provides a given tool.
     pub fn find_server_for_tool(&self, prefixed_name: &str) -> Option<(&str, &str)> {
-        self.tool_registry.get(prefixed_name).map(|(s, t)| (s.as_str(), t.as_str()))
+        self.tool_registry
+            .get(prefixed_name)
+            .map(|(s, t)| (s.as_str(), t.as_str()))
     }
 
     /// List all available MCP tools with their prefixes.
@@ -277,6 +299,65 @@ impl McpPool {
             .clone();
 
         let mut client = client.lock().await;
+        let result = client.call_tool(&raw_tool_name, arguments).await?;
+        Ok((server_name, result))
+    }
+
+    /// Call a tool by prefixed name, converting positional typestate args
+    /// (`Vec<String>`) into named JSON arguments using the tool's cached input
+    /// schema (spec 5.3). This is the dispatch entry point for
+    /// `execute_tool_call`; [`McpPool::call_tool`] remains the low-level
+    /// object-args API.
+    pub async fn call_tool_positional(
+        &self,
+        prefixed_name: &str,
+        args: &[String],
+    ) -> Result<(String, String), McpError> {
+        let (server_name, raw_tool_name) = match self.tool_registry.get(prefixed_name) {
+            Some(entry) => entry.clone(),
+            None => {
+                // Provide fuzzy suggestions for the closest matching tools
+                let available: Vec<String> = self.tool_registry.keys().cloned().collect();
+                let suggestions = fuzzy_match_tool(prefixed_name, &available, 3);
+                return Err(McpError::ToolNotFound {
+                    name: prefixed_name.to_string(),
+                    suggestions,
+                });
+            }
+        };
+
+        let client = self
+            .clients
+            .get(&server_name)
+            .ok_or_else(|| McpError::NotConnected(server_name.clone()))?
+            .clone();
+
+        let mut client = client.lock().await;
+
+        // Build named arguments from the cached schema (spec 5.3). A missing
+        // schema is only tolerable for zero-arg calls — never silently drop
+        // arguments when no schema is available.
+        let arguments = match client
+            .tools()
+            .iter()
+            .find(|t| t.name.as_ref() == raw_tool_name)
+        {
+            Some(tool) => positional_args_to_object(prefixed_name, args, &tool.input_schema)?,
+            None if args.is_empty() => serde_json::Value::Object(serde_json::Map::new()),
+            None => {
+                return Err(McpError::ArgumentConversionFailed {
+                    tool: prefixed_name.to_string(),
+                    reason: format!(
+                        "no cached input schema for '{}' on server '{}'; \
+                         cannot map {} positional arg(s)",
+                        raw_tool_name,
+                        server_name,
+                        args.len()
+                    ),
+                });
+            }
+        };
+
         let result = client.call_tool(&raw_tool_name, arguments).await?;
         Ok((server_name, result))
     }
@@ -332,9 +413,14 @@ pub enum McpError {
     /// Server is not connected.
     NotConnected(String),
     /// Tool not found in registry (includes fuzzy suggestions).
-    ToolNotFound { name: String, suggestions: Vec<String> },
+    ToolNotFound {
+        name: String,
+        suggestions: Vec<String>,
+    },
     /// Arguments failed schema validation before tool call.
     SchemaValidationFailed { tool: String, errors: Vec<String> },
+    /// Positional args could not be mapped onto the tool's schema parameters.
+    ArgumentConversionFailed { tool: String, reason: String },
 }
 
 impl std::fmt::Display for McpError {
@@ -343,7 +429,9 @@ impl std::fmt::Display for McpError {
             Self::SpawnFailed(name, e) => write!(f, "Failed to spawn MCP server '{}': {}", name, e),
             Self::InitFailed(name, e) => write!(f, "Failed to init MCP server '{}': {}", name, e),
             Self::ToolDiscoveryFailed(e) => write!(f, "Failed to discover tools: {}", e),
-            Self::Timeout(server, tool) => write!(f, "MCP tool call timed out: {} ({})", tool, server),
+            Self::Timeout(server, tool) => {
+                write!(f, "MCP tool call timed out: {} ({})", tool, server)
+            }
             Self::CallFailed(server, tool, e) => {
                 write!(f, "MCP tool call failed: {} ({}) - {}", tool, server, e)
             }
@@ -362,7 +450,15 @@ impl std::fmt::Display for McpError {
                 }
             }
             Self::SchemaValidationFailed { tool, errors } => {
-                write!(f, "Schema validation failed for '{}': {}", tool, errors.join("; "))
+                write!(
+                    f,
+                    "Schema validation failed for '{}': {}",
+                    tool,
+                    errors.join("; ")
+                )
+            }
+            Self::ArgumentConversionFailed { tool, reason } => {
+                write!(f, "Cannot convert args for MCP tool '{}': {}", tool, reason)
             }
         }
     }
@@ -388,10 +484,12 @@ fn levenshtein(a: &str, b: &str) -> usize {
     for i in 1..=m {
         curr[0] = i;
         for j in 1..=n {
-            let cost = if a_chars[i - 1] == b_chars[j - 1] { 0 } else { 1 };
-            curr[j] = (prev[j] + 1)
-                .min(curr[j - 1] + 1)
-                .min(prev[j - 1] + cost);
+            let cost = if a_chars[i - 1] == b_chars[j - 1] {
+                0
+            } else {
+                1
+            };
+            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }
@@ -401,7 +499,11 @@ fn levenshtein(a: &str, b: &str) -> usize {
 
 /// Find the closest matching tool names using Levenshtein distance.
 /// Returns up to `max_suggestions` tools within a reasonable edit distance.
-pub fn fuzzy_match_tool(query: &str, available_tools: &[String], max_suggestions: usize) -> Vec<String> {
+pub fn fuzzy_match_tool(
+    query: &str,
+    available_tools: &[String],
+    max_suggestions: usize,
+) -> Vec<String> {
     if query.is_empty() || available_tools.is_empty() {
         return Vec::new();
     }
@@ -502,6 +604,114 @@ fn json_type_name(value: &serde_json::Value) -> &'static str {
     }
 }
 
+/// Convert positional typestate args (`Vec<String>`) into a named JSON object
+/// using a tool's input schema (spec 5.3).
+///
+/// Parameter order is deterministic: required fields first (in the order the
+/// schema lists them), then remaining properties alphabetically. serde_json
+/// maps are BTreeMaps in this workspace (no `preserve_order` feature), so the
+/// alphabetical fallback is stable across runs.
+///
+/// Values are coerced to the schema-declared type when unambiguous
+/// (integer/number/boolean); anything else stays a string. Fewer args than
+/// parameters is allowed — missing params are omitted so schema validation in
+/// `McpClient::call_tool` reports them if required. More args than parameters
+/// is an error rather than silently dropped data.
+pub fn positional_args_to_object(
+    tool_name: &str,
+    args: &[String],
+    input_schema: &serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Value, McpError> {
+    let properties = match input_schema.get("properties").and_then(|v| v.as_object()) {
+        Some(p) if !p.is_empty() => p,
+        _ => {
+            // No declared parameters: only zero-arg calls are convertible.
+            if args.is_empty() {
+                return Ok(serde_json::Value::Object(serde_json::Map::new()));
+            }
+            return Err(McpError::ArgumentConversionFailed {
+                tool: tool_name.to_string(),
+                reason: format!(
+                    "tool schema declares no parameters but {} positional arg(s) were given",
+                    args.len()
+                ),
+            });
+        }
+    };
+
+    // Deterministic parameter order: required first (declared order), then
+    // remaining properties alphabetically.
+    let mut param_names: Vec<&str> = Vec::new();
+    if let Some(required) = input_schema.get("required").and_then(|v| v.as_array()) {
+        for req in required.iter().filter_map(|v| v.as_str()) {
+            if properties.contains_key(req) && !param_names.contains(&req) {
+                param_names.push(req);
+            }
+        }
+    }
+    let mut alphabetical: Vec<&str> = properties.keys().map(String::as_str).collect();
+    alphabetical.sort_unstable();
+    for name in alphabetical {
+        if !param_names.contains(&name) {
+            param_names.push(name);
+        }
+    }
+
+    if args.len() > param_names.len() {
+        return Err(McpError::ArgumentConversionFailed {
+            tool: tool_name.to_string(),
+            reason: format!(
+                "{} positional args but schema declares {} parameter(s): [{}]",
+                args.len(),
+                param_names.len(),
+                param_names.join(", ")
+            ),
+        });
+    }
+
+    let mut map = serde_json::Map::new();
+    for (i, arg) in args.iter().enumerate() {
+        let name = param_names[i];
+        map.insert(
+            name.to_string(),
+            coerce_arg_to_schema_type(arg, properties.get(name)),
+        );
+    }
+    Ok(serde_json::Value::Object(map))
+}
+
+/// Coerce a positional string arg to the type declared by its schema property.
+/// Unparseable values fall back to strings rather than failing the call —
+/// `validate_args_against_schema` catches genuine type mismatches downstream.
+fn coerce_arg_to_schema_type(
+    raw: &str,
+    prop_schema: Option<&serde_json::Value>,
+) -> serde_json::Value {
+    let ty = prop_schema
+        .and_then(|s| s.get("type"))
+        .and_then(|t| t.as_str())
+        .unwrap_or("string");
+    match ty {
+        "integer" => raw
+            .parse::<i64>()
+            .map(serde_json::Value::from)
+            .unwrap_or_else(|_| serde_json::Value::String(raw.to_string())),
+        "number" => raw
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(serde_json::Value::Number)
+            .unwrap_or_else(|| serde_json::Value::String(raw.to_string())),
+        "boolean" => match raw {
+            "true" => serde_json::Value::Bool(true),
+            "false" => serde_json::Value::Bool(false),
+            _ => serde_json::Value::String(raw.to_string()),
+        },
+        // "string", "array", "object", or unknown type → keep the raw string.
+        _ => serde_json::Value::String(raw.to_string()),
+    }
+}
+
 /// Background discovery daemon that periodically refreshes tool lists from connected MCP servers.
 /// Optionally syncs discovered tools to a ToolRegistry database.
 #[derive(Clone)]
@@ -546,7 +756,9 @@ impl McpDiscoveryDaemon {
 
                 for server_name in servers {
                     if let Some(client_arc) = pool_guard.clients.get(&server_name).cloned() {
-                        match Self::refresh_server_tools(&mut pool_guard, &server_name, client_arc).await {
+                        match Self::refresh_server_tools(&mut pool_guard, &server_name, client_arc)
+                            .await
+                        {
                             Ok((added, removed)) => {
                                 if !added.is_empty() || !removed.is_empty() {
                                     info!(
@@ -606,15 +818,18 @@ impl McpDiscoveryDaemon {
                     &format!("MCP tool: {}", tool_name),
                     "{}", // Schema populated at call time from MCP server
                     "auto",
-                    1,    // Trust layer 1 (external)
-                    0.8,  // Moderate confidence for auto-discovered tools
+                    1,   // Trust layer 1 (external)
+                    0.8, // Moderate confidence for auto-discovered tools
                     &metadata,
                 ) {
                     warn!(tool = %tool_name, error = %e, "Failed to register MCP tool in registry");
                 }
             }
         } else {
-            debug!("ToolRegistry DB not available at {:?}; skipping sync", registry_path);
+            debug!(
+                "ToolRegistry DB not available at {:?}; skipping sync",
+                registry_path
+            );
         }
     }
 
@@ -660,12 +875,13 @@ impl McpDiscoveryDaemon {
         }
 
         // Update registry: remove stale entries, add new ones
-        pool.tool_registry
-            .retain(|_, (s, _)| s != server_name);
+        pool.tool_registry.retain(|_, (s, _)| s != server_name);
         for tool in &new_tools {
             let prefixed_name = format!("{}_{}", sanitized_server, tool.name.to_string());
-            pool.tool_registry
-                .insert(prefixed_name, (server_name.to_string(), tool.name.to_string()));
+            pool.tool_registry.insert(
+                prefixed_name,
+                (server_name.to_string(), tool.name.to_string()),
+            );
         }
 
         // Update the client's cached tools
@@ -675,7 +891,9 @@ impl McpDiscoveryDaemon {
     }
 
     /// Discover tools from a connected client.
-    async fn discover_tools_from_client(client: &McpClient) -> Result<Vec<rmcp::model::Tool>, McpError> {
+    async fn discover_tools_from_client(
+        client: &McpClient,
+    ) -> Result<Vec<rmcp::model::Tool>, McpError> {
         let peer = client.service.peer();
         let list_result = peer
             .list_all_tools()
@@ -701,6 +919,7 @@ impl Drop for McpDiscoveryDaemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn test_default_timeout() {
@@ -717,7 +936,10 @@ mod tests {
     #[test]
     fn test_mcp_pool_has_tool() {
         let mut pool = McpPool::new();
-        pool.tool_registry.insert("fs_read".to_string(), ("fs".to_string(), "read".to_string()));
+        pool.tool_registry.insert(
+            "fs_read".to_string(),
+            ("fs".to_string(), "read".to_string()),
+        );
         assert!(pool.has_tool("fs_read"));
         assert!(!pool.has_tool("db_query"));
     }
@@ -725,7 +947,10 @@ mod tests {
     #[test]
     fn test_mcp_pool_find_server() {
         let mut pool = McpPool::new();
-        pool.tool_registry.insert("fs_read".to_string(), ("fs".to_string(), "read".to_string()));
+        pool.tool_registry.insert(
+            "fs_read".to_string(),
+            ("fs".to_string(), "read".to_string()),
+        );
         assert_eq!(pool.find_server_for_tool("fs_read"), Some(("fs", "read")));
         assert_eq!(pool.find_server_for_tool("unknown"), None);
     }
@@ -733,8 +958,14 @@ mod tests {
     #[test]
     fn test_mcp_pool_list_tools() {
         let mut pool = McpPool::new();
-        pool.tool_registry.insert("fs_read".to_string(), ("fs".to_string(), "read".to_string()));
-        pool.tool_registry.insert("db_query".to_string(), ("db".to_string(), "query".to_string()));
+        pool.tool_registry.insert(
+            "fs_read".to_string(),
+            ("fs".to_string(), "read".to_string()),
+        );
+        pool.tool_registry.insert(
+            "db_query".to_string(),
+            ("db".to_string(), "query".to_string()),
+        );
         let tools = pool.list_tools();
         assert_eq!(tools.len(), 2);
     }
@@ -825,7 +1056,11 @@ mod tests {
         assert!(result.is_err());
         match result {
             Err(McpError::SchemaValidationFailed { errors, .. }) => {
-                assert!(errors.iter().any(|e| e.contains("missing required field 'path'")));
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.contains("missing required field 'path'"))
+                );
             }
             _ => panic!("Expected SchemaValidationFailed"),
         }
@@ -840,5 +1075,99 @@ mod tests {
             }
             _ => panic!("Expected SchemaValidationFailed"),
         }
+    }
+
+    #[test]
+    fn positional_args_map_required_first_then_alphabetical() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "zebra": {"type": "string"},
+                "alpha": {"type": "string"},
+                "middle": {"type": "integer"}
+            },
+            "required": ["middle"]
+        });
+        let args = vec!["7".to_string(), "second".to_string(), "third".to_string()];
+        let result = positional_args_to_object("t", &args, schema.as_object().unwrap()).unwrap();
+        // required first (middle), then alphabetical (alpha, zebra)
+        assert_eq!(result["middle"], json!(7));
+        assert_eq!(result["alpha"], json!("second"));
+        assert_eq!(result["zebra"], json!("third"));
+    }
+
+    #[test]
+    fn positional_args_coerce_schema_types() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer"},
+                "ratio": {"type": "number"},
+                "flag": {"type": "boolean"},
+                "name": {"type": "string"}
+            },
+            "required": ["count", "ratio", "flag", "name"]
+        });
+        let args = vec![
+            "42".to_string(),
+            "3.5".to_string(),
+            "true".to_string(),
+            "hello".to_string(),
+        ];
+        let result = positional_args_to_object("t", &args, schema.as_object().unwrap()).unwrap();
+        assert_eq!(result["count"], json!(42));
+        assert_eq!(result["ratio"], json!(3.5));
+        assert_eq!(result["flag"], json!(true));
+        assert_eq!(result["name"], json!("hello"));
+    }
+
+    #[test]
+    fn positional_args_unparseable_falls_back_to_string() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"count": {"type": "integer"}}
+        });
+        let args = vec!["not-a-number".to_string()];
+        let result = positional_args_to_object("t", &args, schema.as_object().unwrap()).unwrap();
+        assert_eq!(result["count"], json!("not-a-number"));
+    }
+
+    #[test]
+    fn positional_args_too_many_errors() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"only": {"type": "string"}}
+        });
+        let args = vec!["a".to_string(), "b".to_string()];
+        let err = positional_args_to_object("t", &args, schema.as_object().unwrap()).unwrap_err();
+        assert!(matches!(err, McpError::ArgumentConversionFailed { .. }));
+    }
+
+    #[test]
+    fn positional_args_fewer_than_params_omits_missing() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+            "required": ["a", "b"]
+        });
+        let args = vec!["only-a".to_string()];
+        let result = positional_args_to_object("t", &args, schema.as_object().unwrap()).unwrap();
+        assert_eq!(result["a"], json!("only-a"));
+        assert!(result.get("b").is_none());
+        // Schema validation downstream must catch the missing required param.
+        let validation = validate_args_against_schema("t", &result, schema.as_object().unwrap());
+        assert!(validation.is_err());
+    }
+
+    #[test]
+    fn positional_args_no_params_rejects_nonempty_args() {
+        let schema = json!({"type": "object"});
+        let args = vec!["stray".to_string()];
+        let err = positional_args_to_object("t", &args, schema.as_object().unwrap()).unwrap_err();
+        assert!(matches!(err, McpError::ArgumentConversionFailed { .. }));
+
+        let empty: Vec<String> = vec![];
+        let ok = positional_args_to_object("t", &empty, schema.as_object().unwrap()).unwrap();
+        assert_eq!(ok, json!({}));
     }
 }
