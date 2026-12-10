@@ -89,6 +89,9 @@ tempfile.workspace = true
 # The native runner was removed; inference now delegates to external LLM servers.
 futures.workspace = true
 
+# MCP client for Stage 1 integration (call tools from external MCP servers)
+rmcp = { version = "3.5", features = ["client", "server", "transport-child-process", "transport-io"] }
+
 # Testing
 serial_test = "3.2"
 
