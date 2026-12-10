@@ -181,6 +181,16 @@ impl PlanDraft {
         }
     }
 
+    /// Returns a reference to the goal summary.
+    pub fn goal_summary(&self) -> &str {
+        &self.goal.summary
+    }
+
+    /// Returns a reference to the plan steps.
+    pub fn steps(&self) -> &[PlanStep] {
+        &self.steps
+    }
+
     /// Commits the draft into an executable plan.
     pub fn commit(self) -> Result<CommittedPlan, PlanError> {
         if !self.is_complete() {
@@ -883,5 +893,197 @@ mod tests {
         assert_eq!(done.core.history.len(), 4);
         let states: Vec<&str> = done.core.history.iter().map(|r| r.to.as_str()).collect();
         assert_eq!(states, vec!["Planning", "Executing", "Verifying", "Done"]);
+    }
+}
+
+/// Runtime state wrapper for the typestate lifecycle.
+///
+/// The compile-time typestate system enforces transitions at the type level,
+/// but MCP tool calls happen at runtime over JSON-RPC. This enum allows storing
+/// any session state in a shared location (e.g., `Arc<Mutex<Option<SessionState>>>`)
+/// so that sequential MCP tool calls can drive the lifecycle forward.
+#[derive(Debug)]
+pub enum SessionState {
+    Idle(IdleSession),
+    Planning(PlanningSession),
+    Executing(ExecutingSession),
+    Verifying(VerifyingSession),
+    Done(DoneSession),
+}
+
+impl SessionState {
+    /// Returns a human-readable name for the current state.
+    pub fn state_name(&self) -> &'static str {
+        match self {
+            Self::Idle(_) => "Idle",
+            Self::Planning(_) => "Planning",
+            Self::Executing(_) => "Executing",
+            Self::Verifying(_) => "Verifying",
+            Self::Done(_) => "Done",
+        }
+    }
+
+    /// Returns the number of completed steps (for progress reporting).
+    pub fn completed_steps(&self) -> usize {
+        match self {
+            Self::Idle(_) | Self::Planning(_) => 0,
+            Self::Executing(e) => e.completed_results.len(),
+            Self::Verifying(v) => v.results.len(),
+            Self::Done(d) => d.core.history.len().saturating_sub(3), // approximate
+        }
+    }
+
+    /// Returns the total number of steps in the current plan.
+    pub fn total_steps(&self) -> usize {
+        match self {
+            Self::Idle(_) | Self::Done(_) => 0,
+            Self::Planning(p) => p.plan.steps.len(),
+            Self::Executing(e) => e.committed_plan.steps.len(),
+            Self::Verifying(v) => v.results.len(), // all completed at this point
+        }
+    }
+
+    /// Returns the goal description if available.
+    pub fn goal_description(&self) -> Option<&str> {
+        match self {
+            Self::Idle(s) => s.core.goal.as_ref().map(|g| g.summary.as_str()),
+            Self::Planning(p) => Some(&p.plan.goal_summary()),
+            Self::Executing(e) => Some(&e.committed_plan.goal.summary),
+            Self::Verifying(v) => v.core.goal.as_ref().map(|g| g.summary.as_str()),
+            Self::Done(d) => d.core.goal.as_ref().map(|g| g.summary.as_str()),
+        }
+    }
+
+    /// Returns the current plan steps with their statuses.
+    pub fn step_statuses(&self) -> Vec<(String, String)> {
+        match self {
+            Self::Idle(_) | Self::Done(_) => vec![],
+            Self::Planning(p) => p
+                .plan
+                .steps()
+                .iter()
+                .map(|s| (s.description.clone(), "pending".to_string()))
+                .collect(),
+            Self::Executing(e) => e
+                .committed_plan
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let status = if i < e.completed_results.len() {
+                        "completed"
+                    } else {
+                        "pending"
+                    };
+                    (s.description.clone(), status.to_string())
+                })
+                .collect(),
+            Self::Verifying(v) => v
+                .results
+                .iter()
+                .map(|r| (format!("action {}", r.action_id), "completed".to_string()))
+                .collect(),
+        }
+    }
+
+    /// Returns the execution history.
+    pub fn history(&self) -> &[TransitionRecord] {
+        match self {
+            Self::Idle(s) => &s.core.history,
+            Self::Planning(p) => &p.core.history,
+            Self::Executing(e) => &e.core.history,
+            Self::Verifying(v) => &v.core.history,
+            Self::Done(d) => &d.core.history,
+        }
+    }
+
+    /// Creates a new idle session with the given context.
+    pub fn new_idle(context: AgentContext) -> Self {
+        Self::Idle(IdleSession::new(context))
+    }
+
+    /// Transitions from Idle to Planning.
+    pub fn plan(self, goal: Goal) -> Result<Self, PlanError> {
+        match self {
+            Self::Idle(idle) => idle.plan(goal).map(Self::Planning),
+            _ => Err(PlanError::InvalidStructure(format!(
+                "Cannot plan from {} state",
+                self.state_name()
+            ))),
+        }
+    }
+
+    /// Adds a step to the current draft plan.
+    pub fn add_step(&mut self, step: PlanStep) {
+        if let Self::Planning(p) = self {
+            p.add_step(step);
+        }
+    }
+
+    /// Marks the plan as complete and commits it, transitioning to Executing.
+    pub fn commit_plan(self) -> Result<Self, PlanError> {
+        match self {
+            Self::Planning(mut p) => {
+                p.mark_plan_complete();
+                p.commit_plan().map(Self::Executing)
+            }
+            _ => Err(PlanError::InvalidStructure(format!(
+                "Cannot commit plan from {} state",
+                self.state_name()
+            ))),
+        }
+    }
+
+    /// Records an execution result for the current step.
+    pub fn record_result(&mut self, result: ExecutionResult) {
+        if let Self::Executing(e) = self {
+            e.record_result(result);
+        }
+    }
+
+    /// Completes all actions and transitions to Verifying.
+    pub fn complete_actions(self) -> Result<Self, PlanError> {
+        match self {
+            Self::Executing(e) => Ok(Self::Verifying(e.complete_actions())),
+            _ => Err(PlanError::InvalidStructure(format!(
+                "Cannot complete actions from {} state",
+                self.state_name()
+            ))),
+        }
+    }
+
+    /// Accepts the outcome and transitions to Done.
+    pub fn accept(self, outcome: FinalOutcome) -> Result<Self, PlanError> {
+        match self {
+            Self::Verifying(v) => Ok(Self::Done(v.accept(outcome))),
+            _ => Err(PlanError::InvalidStructure(format!(
+                "Cannot accept from {} state",
+                self.state_name()
+            ))),
+        }
+    }
+
+    /// Rejects the outcome, returning to Planning for rework.
+    pub fn reject(self, reason: RejectionReason) -> Result<Self, PlanError> {
+        match self {
+            Self::Verifying(v) => Ok(Self::Planning(v.reject(reason))),
+            _ => Err(PlanError::InvalidStructure(format!(
+                "Cannot reject from {} state",
+                self.state_name()
+            ))),
+        }
+    }
+
+    /// Aborts the session, returning to Idle.
+    pub fn abort(self) -> Self {
+        match self {
+            Self::Planning(p) => Self::Idle(p.abort()),
+            other => other, // Only Planning has abort; others continue or are terminal
+        }
+    }
+
+    /// Returns true if the session is in a terminal state.
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Done(_))
     }
 }
