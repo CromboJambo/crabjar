@@ -91,3 +91,6 @@ futures.workspace = true
 
 # Testing
 serial_test = "3.2"
+
+[dev-dependencies]
+trybuild = "1.0"

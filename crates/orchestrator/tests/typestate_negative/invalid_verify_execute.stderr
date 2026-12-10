@@ -1,0 +1,8 @@
+error[E0599]: no method named `execute_action` found for struct `VerifyingSession` in the current scope
+  --> tests/typestate_negative/invalid_verify_execute.rs:65:15
+   |
+39 | struct VerifyingSession {
+   | ----------------------- method `execute_action` not found for this struct
+...
+65 |     verifying.execute_action();
+   |               ^^^^^^^^^^^^^^ method not found in `VerifyingSession`

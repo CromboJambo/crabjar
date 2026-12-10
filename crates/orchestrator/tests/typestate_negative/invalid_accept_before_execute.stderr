@@ -1,0 +1,8 @@
+error[E0599]: no method named `accept` found for struct `PlanningSession` in the current scope
+  --> tests/typestate_negative/invalid_accept_before_execute.rs:58:14
+   |
+18 | struct PlanningSession {
+   | ---------------------- method `accept` not found for this struct
+...
+58 |     planning.accept();
+   |              ^^^^^^ method not found in `PlanningSession`

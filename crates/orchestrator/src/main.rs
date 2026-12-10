@@ -21,6 +21,7 @@ mod lm_studio_client;
 mod process_management;
 mod session_search;
 mod tools;
+mod typestate;
 
 use backend::InferenceBackend;
 use lm_studio_client::UnslothStudioClient;
@@ -28,8 +29,7 @@ use lm_studio_client::UnslothStudioClient;
 use axum::middleware;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::io::AsyncBufReadExt;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tower_http::cors::CorsLayer;
@@ -39,6 +39,23 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 /// Represents the incoming request to run a command.
 #[derive(Debug, Deserialize)]
 struct RunRequest {
+    /// Single tool to execute (legacy mode). Ignored if `steps` is provided.
+    #[serde(default)]
+    tool: Option<String>,
+    /// Arguments for the single tool (legacy mode). Ignored if `steps` is provided.
+    #[serde(default)]
+    args: Vec<String>,
+    /// Optional multi-step plan. If provided, takes precedence over single tool/args.
+    #[serde(default)]
+    steps: Option<Vec<PlanStepInput>>,
+}
+
+/// Input for a single step in a multi-step plan.
+#[derive(Debug, Deserialize)]
+struct PlanStepInput {
+    /// Human-readable description of what this step does (used in logs/reports).
+    #[allow(dead_code)] // Part of API contract; used in future per-step logging
+    description: String,
     tool: String,
     args: Vec<String>,
 }
@@ -145,6 +162,12 @@ enum AcpResponse {
     Done { status: String },
     /// Report an error.
     Error { error: String },
+    /// Report a typestate lifecycle transition (Idle → Planning → Executing, etc.).
+    StateTransition {
+        from: String,
+        to: String,
+        detail: String,
+    },
 }
 
 /// Shared SSE event channel for live updates (e.g., terrarium entity positions).
@@ -262,77 +285,520 @@ async fn handle_run(
     Json(payload): Json<RunRequest>,
 ) -> Sse<impl stream::Stream<Item = Result<SseEvent, Infallible>>> {
     let (tx, rx) = mpsc::channel::<AcpResponse>(100);
-    let tool = payload.tool;
-    let args = payload.args;
+
+    // Resolve the request into a list of steps.
+    // Multi-step mode takes precedence over single tool/args.
+    let steps: Option<Vec<(String, Vec<String>)>> = match payload.steps {
+        Some(steps) => Some(steps.into_iter().map(|s| (s.tool, s.args)).collect()),
+        None => match &payload.tool {
+            Some(tool) => Some(vec![(tool.clone(), payload.args.clone())]),
+            None => None,
+        },
+    };
+
+    const MAX_RETRIES: u32 = 3;
 
     // Spawn a task to manage the process execution and pipe output to the channel.
     tokio::spawn(async move {
-        info!("Executing command: {} with args: {:?}", tool, args);
-
-        let mut child = match Command::new(&tool)
-            .args(&args)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(e) => {
+        // Handle invalid request (no tool or steps).
+        let steps = match steps {
+            Some(steps) => steps,
+            None => {
                 let _ = tx
                     .send(AcpResponse::Error {
-                        error: e.to_string(),
+                        error: "No tool or steps provided".to_string(),
+                    })
+                    .await;
+                let _ = tx
+                    .send(AcpResponse::Done {
+                        status: "invalid_request".into(),
                     })
                     .await;
                 return;
             }
         };
 
-        let stdout = child.stdout.take().expect("Failed to take stdout");
-        let stderr = child.stderr.take().expect("Failed to take stderr");
+        let tool_names: Vec<String> = steps.iter().map(|(t, _)| t.clone()).collect();
+        info!(
+            "Typestate run: Idle -> Planning (goal: execute {} step(s))",
+            steps.len()
+        );
 
-        let mut stdout_reader = BufReader::new(stdout).lines();
-        let mut stderr_reader = BufReader::new(stderr).lines();
+        // === Phase 1: Idle -> Planning ===
+        let goal = typestate::Goal::new(format!(
+            "Execute {} step(s): {}",
+            steps.len(),
+            tool_names.join(" -> ")
+        ));
+        let context = typestate::AgentContext::new("/workspace");
+        let idle = typestate::IdleSession::new(context);
 
-        // Monitor stdout, stderr, and the process exit status.
-        loop {
-            tokio::select! {
-                line = stdout_reader.next_line() => {
-                    match line {
-                        Ok(Some(l)) => {
-                            let _ = tx.send(AcpResponse::Output { data: l }).await;
-                        }
-                        Ok(None) => {}, // EOF for stdout
-                        Err(e) => {
-                            let _ = tx.send(AcpResponse::Error { error: e.to_string() }).await;
-                            break;
-                        }
-                    }
-                }
-                line = stderr_reader.next_line() => {
-                    match line {
-                        Ok(Some(l)) => {
-                            let _ = tx.send(AcpResponse::Output { data: l }).await;
-                        }
-                        Ok(None) => {}, // EOF for stderr
-                        Err(e) => {
-                            let _ = tx.send(AcpResponse::Error { error: e.to_string() }).await;
-                            break;
-                        }
-                    }
-                }
-                status = child.wait() => {
-                    match status {
-                        Ok(exit_status) => {
-                            let _ = tx.send(AcpResponse::Done {
-                                status: format!("Exit code: {}", exit_status)
-                            }).await;
-                        }
-                        Err(e) => {
-                            let _ = tx.send(AcpResponse::Error { error: e.to_string() }).await;
-                        }
-                    }
+        let planning = match idle.plan(goal) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = tx
+                    .send(AcpResponse::Error {
+                        error: format!("Planning failed: {}", e),
+                    })
+                    .await;
+                return;
+            }
+        };
+        let _ = tx
+            .send(AcpResponse::StateTransition {
+                from: "Idle".into(),
+                to: "Planning".into(),
+                detail: format!("planning {} step(s)", steps.len()),
+            })
+            .await;
+
+        // === Execution loop with error recovery ===
+        let mut retry_count = 0u32;
+        let mut current_planning = planning;
+
+        'execution_loop: loop {
+            // Add all action steps and commit the plan.
+            for (i, (tool, args)) in steps.iter().enumerate() {
+                current_planning.add_step(typestate::PlanStep::new(
+                    format!(
+                        "Step {}: run {} with args {:?} (attempt {})",
+                        i + 1,
+                        tool,
+                        args,
+                        retry_count + 1
+                    ),
+                    typestate::ActionSpec {
+                        name: format!("exec:{}", tool),
+                        arguments: serde_json::json!({ "args": args }),
+                    },
+                ));
+            }
+            current_planning.mark_plan_complete();
+
+            let mut executing = match current_planning.commit_plan() {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = tx
+                        .send(AcpResponse::Error {
+                            error: format!("Plan commit failed: {}", e),
+                        })
+                        .await;
                     break;
                 }
+            };
+
+            let from_state = if retry_count == 0 { "Planning" } else { "Recovery" };
+            let _ = tx
+                .send(AcpResponse::StateTransition {
+                    from: from_state.into(),
+                    to: "Executing".into(),
+                    detail: format!(
+                        "attempt {}: executing {} step(s) (guard-enforced)",
+                        retry_count + 1,
+                        steps.len()
+                    ),
+                })
+                .await;
+
+            // === Execute each step in sequence ===
+            for (step_idx, (tool, args)) in steps.iter().enumerate() {
+                info!(
+                    "Executing step {}/{}: {} with args: {:?}",
+                    step_idx + 1,
+                    steps.len(),
+                    tool,
+                    args
+                );
+
+                // === Guard check before execution (Phase 3 integration) ===
+                let source_event_id = format!(
+                    "orchestrator-run-{}-{}-{}",
+                    uuid::Uuid::new_v4(),
+                    retry_count,
+                    step_idx
+                );
+                if let Err(reason) = guard_tool_call(tool, args, &source_event_id) {
+                    info!("Guard blocked execution of '{}': {}", tool, reason);
+                    let error = typestate::AgentError::GuardDenied(format!(
+                        "Guard denied {}: {}",
+                        tool, reason
+                    ));
+                    let done = executing.fail(error).abort();
+                    let _ = tx
+                        .send(AcpResponse::StateTransition {
+                            from: "Executing".into(),
+                            to: "Done".into(),
+                            detail: format!("guard denied step {}: {}", step_idx + 1, reason),
+                        })
+                        .await;
+                    let _ = tx
+                        .send(AcpResponse::Error {
+                            error: format!(
+                                "Guard denied execution of '{}': {}",
+                                tool, reason
+                            ),
+                        })
+                        .await;
+                    let _ = tx
+                        .send(AcpResponse::Done {
+                            status: "guard_denied".into(),
+                        })
+                        .await;
+                    info!(
+                        "Typestate session {} terminated by guard with {} transitions",
+                        done.core.session_id,
+                        done.core.history.len()
+                    );
+                    break 'execution_loop;
+                }
+
+                // === Execute the actual command ===
+                let mut child = match tokio::process::Command::new(tool)
+                    .args(args)
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    Ok(child) => child,
+                    Err(e) => {
+                        let error = typestate::AgentError::Execution(format!(
+                            "Failed to spawn '{}' (step {}): {}",
+                            tool, step_idx + 1, e
+                        ));
+                        let error_session = executing.fail(error);
+
+                        // Error recovery: retry if we have budget.
+                        if retry_count + 1 < MAX_RETRIES {
+                            retry_count += 1;
+                            info!(
+                                "Recovery: step {} '{}' failed (attempt {}), retrying",
+                                step_idx + 1,
+                                tool,
+                                retry_count + 1
+                            );
+                            let _ = tx
+                                .send(AcpResponse::StateTransition {
+                                    from: "Executing".into(),
+                                    to: "Error".into(),
+                                    detail: format!(
+                                        "step {} spawn failed, recovering",
+                                        step_idx + 1
+                                    ),
+                                })
+                                .await;
+                            current_planning = error_session.recover();
+                            continue 'execution_loop;
+                        } else {
+                            let done = error_session.abort();
+                            info!(
+                                "Typestate session {} aborted after {} attempts, {} transitions",
+                                done.core.session_id,
+                                retry_count + 1,
+                                done.core.history.len()
+                            );
+                            let _ = tx
+                                .send(AcpResponse::StateTransition {
+                                    from: "Executing".into(),
+                                    to: "Done".into(),
+                                    detail: format!(
+                                        "step {} '{}' failed after {} attempts",
+                                        step_idx + 1,
+                                        tool,
+                                        retry_count + 1
+                                    ),
+                                })
+                                .await;
+                            let _ = tx
+                                .send(AcpResponse::Error {
+                                    error: e.to_string(),
+                                })
+                                .await;
+                            let _ = tx
+                                .send(AcpResponse::Done {
+                                    status: "failed".into(),
+                                })
+                                .await;
+                            break 'execution_loop;
+                        }
+                    }
+                };
+
+                let stdout = child.stdout.take().expect("Failed to take stdout");
+                let stderr = child.stderr.take().expect("Failed to take stderr");
+
+                let mut stdout_reader = tokio::io::BufReader::new(stdout).lines();
+                let mut stderr_reader = tokio::io::BufReader::new(stderr).lines();
+
+                // Send step start notification.
+                let _ = tx
+                    .send(AcpResponse::Output {
+                        data: format!(
+                            "\n--- Step {}/{}: {} ---\n",
+                            step_idx + 1,
+                            steps.len(),
+                            tool
+                        ),
+                    })
+                    .await;
+
+                // Monitor stdout, stderr, and the process exit status.
+                let exit_status = loop {
+                    tokio::select! {
+                        line = stdout_reader.next_line() => {
+                            match line {
+                                Ok(Some(l)) => {
+                                    let _ = tx.send(AcpResponse::Output { data: l }).await;
+                                }
+                                Ok(None) => {}, // EOF for stdout
+                                Err(e) => {
+                                    let _ = tx.send(AcpResponse::Error { error: e.to_string() }).await;
+                                    break None;
+                                }
+                            }
+                        }
+                        line = stderr_reader.next_line() => {
+                            match line {
+                                Ok(Some(l)) => {
+                                    let _ = tx.send(AcpResponse::Output { data: l }).await;
+                                }
+                                Ok(None) => {}, // EOF for stderr
+                                Err(e) => {
+                                    let _ = tx.send(AcpResponse::Error { error: e.to_string() }).await;
+                                    break None;
+                                }
+                            }
+                        }
+                        status = child.wait() => {
+                            break status.ok();
+                        }
+                    }
+                };
+
+                // === Phase 4: Record result or handle failure ===
+                match exit_status {
+                    Some(status) if status.success() => {
+                        let result = typestate::ExecutionResult::success(
+                            uuid::Uuid::new_v4(),
+                            format!(
+                                "Step {} ({}) exited with code 0",
+                                step_idx + 1, tool
+                            ),
+                        );
+                        executing.record_result(result);
+                    }
+                    Some(status) => {
+                        // Non-zero exit — execution failed.
+                        let error = typestate::AgentError::Execution(format!(
+                            "Step {} ({}) exited with code: {}",
+                            step_idx + 1, tool, status
+                        ));
+                        let error_session = executing.fail(error);
+
+                        // Error recovery: retry if we have budget.
+                        if retry_count + 1 < MAX_RETRIES {
+                            retry_count += 1;
+                            info!(
+                                "Recovery: step {} '{}' failed (exit {}), retrying (attempt {})",
+                                step_idx + 1,
+                                tool,
+                                status,
+                                retry_count + 1
+                            );
+                            let _ = tx
+                                .send(AcpResponse::StateTransition {
+                                    from: "Executing".into(),
+                                    to: "Error".into(),
+                                    detail: format!(
+                                        "step {} exited with code {}, recovering",
+                                        step_idx + 1, status
+                                    ),
+                                })
+                                .await;
+                            current_planning = error_session.recover();
+                            continue 'execution_loop;
+                        } else {
+                            let done = error_session.abort();
+                            let _ = tx
+                                .send(AcpResponse::StateTransition {
+                                    from: "Executing".into(),
+                                    to: "Done".into(),
+                                    detail: format!(
+                                        "step {} '{}' failed after {} attempts",
+                                        step_idx + 1,
+                                        tool,
+                                        retry_count + 1
+                                    ),
+                                })
+                                .await;
+                            let _ = tx
+                                .send(AcpResponse::Done {
+                                    status: format!("Exit code: {}", status),
+                                })
+                                .await;
+                            info!(
+                                "Typestate session {} failed after {} attempts, {} transitions",
+                                done.core.session_id,
+                                retry_count + 1,
+                                done.core.history.len()
+                            );
+                            break 'execution_loop;
+                        }
+                    }
+                    None => {
+                        // Process wait failed.
+                        let error = typestate::AgentError::Execution(format!(
+                            "Failed to wait for process (step {}): {}",
+                            step_idx + 1, tool
+                        ));
+                        let done = executing.fail(error).abort();
+                        let _ = tx
+                            .send(AcpResponse::StateTransition {
+                                from: "Executing".into(),
+                                to: "Done".into(),
+                                detail: format!(
+                                    "failed to wait for step {} ({})",
+                                    step_idx + 1, tool
+                                ),
+                            })
+                            .await;
+                        let _ = tx
+                            .send(AcpResponse::Error {
+                                error: format!(
+                                    "Failed to wait for process (step {}): {}",
+                                    step_idx + 1, tool
+                                ),
+                            })
+                            .await;
+                        info!(
+                            "Typestate session {} terminated (wait failed), {} transitions",
+                            done.core.session_id,
+                            done.core.history.len()
+                        );
+                        break 'execution_loop;
+                    }
+                }
             }
+
+            // === Phase 4: Executing -> Verifying ===
+            let verifying = executing.complete_actions();
+            let _ = tx
+                .send(AcpResponse::StateTransition {
+                    from: "Executing".into(),
+                    to: "Verifying".into(),
+                    detail: format!(
+                        "attempt {} completed, verifying {} result(s)",
+                        retry_count + 1,
+                        verifying.results.len()
+                    ),
+                })
+                .await;
+
+            // === Phase 5: Verifying -> Done or Re-plan (Item 2) ===
+            let all_succeeded = verifying.results.iter().all(|r| r.success);
+
+            if all_succeeded {
+                let outcome = typestate::FinalOutcome {
+                    status: typestate::OutcomeStatus::Success,
+                    summary: format!(
+                        "{} step(s) completed successfully (attempt {})",
+                        steps.len(),
+                        retry_count + 1
+                    ),
+                    evidence: verifying
+                        .results
+                        .iter()
+                        .map(|r| r.output.clone())
+                        .collect(),
+                };
+                let done = verifying.accept(outcome);
+                let _ = tx
+                    .send(AcpResponse::StateTransition {
+                        from: "Verifying".into(),
+                        to: "Done".into(),
+                        detail: format!("{} step(s) completed successfully", steps.len()),
+                    })
+                    .await;
+
+                // === Item 6: Export session to memory ===
+                let export = done.export_to_memory();
+                info!(
+                    "Typestate session {} exported to memory: {} transitions, goal: {}",
+                    export.session_id,
+                    export.transitions.len(),
+                    export.goal.as_ref().map(|g| g.summary.clone()).unwrap_or_default()
+                );
+
+                // Log the full transition history for auditability.
+                info!(
+                    "Typestate session {} completed with {} transitions ({} attempts)",
+                    export.session_id,
+                    export.transitions.len(),
+                    retry_count + 1
+                );
+
+                let _ = tx
+                    .send(AcpResponse::Done {
+                        status: format!("Completed {} step(s) successfully", steps.len()),
+                    })
+                    .await;
+            } else {
+                // === Item 2: Verification rejection -> re-plan ===
+                let failed_count = verifying.results.iter().filter(|r| !r.success).count();
+                let failed_checks: Vec<String> = verifying
+                    .results
+                    .iter()
+                    .filter(|r| !r.success)
+                    .map(|r| format!("Action {} failed: {}", r.action_id, r.output))
+                    .collect();
+
+                if retry_count + 1 < MAX_RETRIES {
+                    let reason = typestate::RejectionReason {
+                        description: format!(
+                            "{} of {} step(s) failed verification",
+                            failed_count,
+                            verifying.results.len()
+                        ),
+                        failed_checks,
+                    };
+                    retry_count += 1;
+                    info!(
+                        "Verification rejected: {} of {} failed, re-planning (attempt {})",
+                        failed_count,
+                        verifying.results.len(),
+                        retry_count + 1
+                    );
+                    let _ = tx
+                        .send(AcpResponse::StateTransition {
+                            from: "Verifying".into(),
+                            to: "Planning".into(),
+                            detail: format!(
+                                "verification failed ({} of {}), re-planning",
+                                failed_count,
+                                verifying.results.len()
+                            ),
+                        })
+                        .await;
+                    current_planning = verifying.reject(reason);
+                    continue 'execution_loop;
+                } else {
+                    let _ = tx
+                        .send(AcpResponse::StateTransition {
+                            from: "Verifying".into(),
+                            to: "Done".into(),
+                            detail: format!(
+                                "verification failed after {} attempts",
+                                retry_count + 1
+                            ),
+                        })
+                        .await;
+                    let _ = tx
+                        .send(AcpResponse::Done {
+                            status: "verification_failed".into(),
+                        })
+                        .await;
+                }
+            }
+            break 'execution_loop;
         }
     });
 
@@ -937,8 +1403,8 @@ async fn clarify_status(
             // Check for timeout
             let created_at = row.metadata.get("created_at").and_then(|v| v.as_str());
 
-            if let Some(createdAt) = created_at
-                && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(createdAt)
+            if let Some(created_at_str) = created_at
+                && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(created_at_str)
             {
                 // Convert to UTC for comparison
                 let dt_utc = dt.with_timezone(&chrono::Utc);
