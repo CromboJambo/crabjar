@@ -241,11 +241,11 @@ impl OrchestratorMcpServer {
                 schema(json!({
                     "type": "object",
                     "properties": {
-                        "action_id": { "type": "string", "description": "ID of the action that was executed (UUID)" },
+                        "action_id": { "type": "string", "description": "ID of the action that was executed (UUID). Auto-generated if omitted." },
                         "success": { "type": "boolean", "description": "Whether the action succeeded" },
                         "output": { "type": "string", "description": "Output from the action" }
                     },
-                    "required": ["action_id", "success"]
+                    "required": ["success"]
                 })),
             ),
             McpTool::new(
@@ -377,21 +377,19 @@ impl OrchestratorMcpServer {
     }
 
     fn handle_execute_action(&self, args: &Option<Map<String, Value>>) -> Result<CallToolResponse, ErrorData> {
-        let action_id_str = args
-            .as_ref()
-            .and_then(|a| a.get("action_id"))
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ErrorData::invalid_params("Missing 'action_id' argument", None))?;
-
-        let action_id: Uuid = action_id_str
-            .parse()
-            .map_err(|_| ErrorData::invalid_params("Invalid UUID for action_id", None))?;
-
         let success = args
             .as_ref()
             .and_then(|a| a.get("success"))
             .and_then(|v| v.as_bool())
             .ok_or_else(|| ErrorData::invalid_params("Missing 'success' argument", None))?;
+
+        // Auto-generate action_id if not provided
+        let action_id = args
+            .as_ref()
+            .and_then(|a| a.get("action_id"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<Uuid>().ok())
+            .unwrap_or_else(Uuid::new_v4);
 
         let output = args
             .as_ref()
@@ -414,8 +412,8 @@ impl OrchestratorMcpServer {
                 let total = e.committed_plan.steps.len();
                 *guard = Some(SessionState::Executing(e));
                 Ok(text_response(format!(
-                    "Action '{}' recorded. {} of {} steps completed.",
-                    action_id_str,
+                    "Action {} recorded. {} of {} steps completed.",
+                    action_id,
                     completed,
                     total
                 )))
