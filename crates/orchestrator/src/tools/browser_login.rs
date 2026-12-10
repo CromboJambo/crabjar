@@ -204,7 +204,7 @@ login().then(r => console.log(JSON.stringify(r))).catch(e => {{
 /// Uses browser JS to find username/password inputs and submit buttons.
 /// Returns CSS selectors for each field.
 async fn detect_login_form(
-    url: &str,
+    _url: &str,
     username_field: Option<&str>,
     password_field: Option<&str>,
     submit_selector: Option<&str>,

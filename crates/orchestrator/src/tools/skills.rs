@@ -5,7 +5,6 @@
 //! using the crabjar-skills crate's SkillLoader.
 
 use serde_json::{Value, json};
-use std::path::PathBuf;
 
 /// Handle a skills_list tool call.
 pub async fn handle_skills_list(args: &[String]) -> Result<String, String> {
@@ -21,7 +20,7 @@ pub async fn handle_skills_list(args: &[String]) -> Result<String, String> {
         .filter(|(_, skill)| {
             category
                 .as_ref()
-                .map_or(true, |cat| skill.manifest.name.starts_with(cat))
+                .is_none_or(|cat| skill.manifest.name.starts_with(cat))
         })
         .map(|(name, skill)| {
             json!({
@@ -45,7 +44,7 @@ pub async fn handle_skills_list(args: &[String]) -> Result<String, String> {
         "count": skill_list.len(),
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 /// Handle a skill_view tool call.
@@ -83,7 +82,7 @@ pub async fn handle_skill_view(args: &[String]) -> Result<String, String> {
             "file_path": fp,
             "content": content,
         });
-        return Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
+        return serde_json::to_string_pretty(&result).map_err(|e| e.to_string());
     }
 
     // Otherwise, return the full manifest
@@ -98,7 +97,7 @@ pub async fn handle_skill_view(args: &[String]) -> Result<String, String> {
         "path": skill.path.display().to_string(),
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 /// Handle a skill_manage tool call.
@@ -136,7 +135,7 @@ pub async fn handle_skill_manage(args: &[String]) -> Result<String, String> {
         "results": results,
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 fn handle_skill_create(op: &Value, results: &mut Vec<Value>) -> Result<(), String> {

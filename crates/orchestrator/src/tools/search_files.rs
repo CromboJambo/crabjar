@@ -108,7 +108,7 @@ async fn search_content(
         })
         .collect();
 
-    Ok(serde_json::to_string_pretty(&json!({
+    serde_json::to_string_pretty(&json!({
         "matches": results,
         "total_matches": total_matches,
         "returned": results.len(),
@@ -116,7 +116,7 @@ async fn search_content(
         "limit": limit,
         "has_more": total_matches > offset + limit
     }))
-    .map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())
 }
 
 /// Search for files by name using find or rg --files.
@@ -153,7 +153,7 @@ async fn search_files_by_name(
         .map(|f| json!({"path": f}))
         .collect();
 
-    Ok(serde_json::to_string_pretty(&json!({
+    serde_json::to_string_pretty(&json!({
         "files": results,
         "total_files": total_files,
         "returned": results.len(),
@@ -161,16 +161,15 @@ async fn search_files_by_name(
         "limit": limit,
         "has_more": total_files > offset + limit
     }))
-    .map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())
 }
 
 /// Expand leading ~ to the user's home directory.
 fn expand_path(path_str: &str) -> PathBuf {
-    if let Some(rest) = path_str.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
+    if let Some(rest) = path_str.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir() {
             return home.join(rest);
         }
-    }
     PathBuf::from(path_str)
 }
 

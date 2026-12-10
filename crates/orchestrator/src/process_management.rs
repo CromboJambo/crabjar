@@ -92,16 +92,6 @@ pub struct ProcessManageResponse {
     pub result: serde_json::Value,
 }
 
-/// Validate tool name format (redteam finding #16).
-/// Tool names must be lowercase alphanumeric with hyphens/underscores.
-fn validate_tool_name(name: &str) -> bool {
-    // Must start with letter, then alphanumeric/hyphen/underscore only
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-}
-
 /// Build an error response.
 fn error_response(action: &str, error: &str) -> ProcessManageResponse {
     ProcessManageResponse {

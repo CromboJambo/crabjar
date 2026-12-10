@@ -45,14 +45,14 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
     let total_lines = content.lines().count();
 
     if total_lines == 0 {
-        return Ok(serde_json::to_string_pretty(&json!({
+        return serde_json::to_string_pretty(&json!({
             "content": "",
             "total_lines": 0,
             "offset": offset,
             "limit": limit,
             "truncated": false
         }))
-        .map_err(|e| e.to_string())?);
+        .map_err(|e| e.to_string());
     }
 
     // Extract the requested range
@@ -61,7 +61,7 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
     let end_idx = (start_idx + limit).min(total_lines);
 
     if start_idx >= total_lines {
-        return Ok(serde_json::to_string_pretty(&json!({
+        return serde_json::to_string_pretty(&json!({
             "content": "",
             "total_lines": total_lines,
             "offset": offset,
@@ -69,7 +69,7 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
             "truncated": false,
             "note": format!("Offset {} is past end of file ({} lines)", offset, total_lines)
         }))
-        .map_err(|e| e.to_string())?);
+        .map_err(|e| e.to_string());
     }
 
     // Format with line numbers: "LINE_NUM|CONTENT"
@@ -94,16 +94,15 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
         result["next_offset"] = json!(end_idx + 1);
     }
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 /// Expand leading ~ to the user's home directory.
 fn expand_path(path_str: &str) -> PathBuf {
-    if let Some(rest) = path_str.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
+    if let Some(rest) = path_str.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir() {
             return home.join(rest);
         }
-    }
     PathBuf::from(path_str)
 }
 

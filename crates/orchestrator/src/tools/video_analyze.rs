@@ -6,7 +6,7 @@
 use crabjar_vision::{VisionClient, VisionConfig};
 use reqwest::Client;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
 use tempfile::TempDir;
@@ -135,7 +135,7 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
         "summary": generate_summary(&frame_analyses, question)
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 async fn download_video(url: &str, temp_dir: &TempDir) -> Result<PathBuf, String> {
@@ -176,7 +176,7 @@ async fn download_video(url: &str, temp_dir: &TempDir) -> Result<PathBuf, String
     Ok(path)
 }
 
-fn get_video_duration(video_path: &PathBuf) -> Result<f64, String> {
+fn get_video_duration(video_path: &Path) -> Result<f64, String> {
     let output = Command::new("ffprobe")
         .args([
             "-v",
@@ -204,7 +204,7 @@ fn get_video_duration(video_path: &PathBuf) -> Result<f64, String> {
 }
 
 fn extract_frames(
-    video_path: &PathBuf,
+    video_path: &Path,
     temp_dir: &TempDir,
     max_frames: usize,
     interval: f64,

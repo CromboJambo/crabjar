@@ -76,7 +76,7 @@ async fn handle_foreground(
         "workdir": workdir.map(|p| p.display().to_string()),
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 /// Handle background process execution.
@@ -90,13 +90,14 @@ async fn handle_background(command: &str, workdir: Option<&Path>) -> Result<Stri
         cmd.current_dir(dir);
     }
 
-    let mut child = cmd
+    let child = cmd
         .spawn()
         .map_err(|e| format!("Failed to spawn background process: {}", e))?;
     let pid = child.id().unwrap_or(0);
 
-    // Detach the child so it keeps running after we return
-    let _ = child.wait();
+    // Detach the child so it keeps running after we return.
+    // Drop the Child handle without waiting — the process continues in the background.
+    drop(child);
 
     let result = json!({
         "session_id": format!("bg-{}", pid),
@@ -106,7 +107,7 @@ async fn handle_background(command: &str, workdir: Option<&Path>) -> Result<Stri
         "workdir": workdir.map(|p| p.display().to_string()),
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 /// Expand `~` to home directory.

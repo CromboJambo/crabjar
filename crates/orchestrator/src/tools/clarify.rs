@@ -2,7 +2,7 @@
 //!
 //! Supports 1-5 questions per call with single-select, multi-select, and open-ended responses.
 
-use crate::clarify::{ClarifyInput, ClarifyQuestion};
+use crate::clarify::ClarifyInput;
 use tracing::info;
 
 pub async fn handle(args: &[String], ctx: &super::ToolContext) -> Result<String, String> {

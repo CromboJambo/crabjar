@@ -44,7 +44,7 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
         "note": "Reaction acknowledged (headless mode — no UI to display)"
     });
 
-    Ok(serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?)
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

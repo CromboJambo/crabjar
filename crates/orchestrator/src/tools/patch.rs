@@ -14,7 +14,6 @@
 
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
 
 #[path = "patch_strategies.rs"]
 mod patch_strategies;
@@ -80,7 +79,7 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
     let old_lines = content.lines().count();
     let new_lines = new_content.lines().count();
 
-    Ok(serde_json::to_string_pretty(&json!({
+    serde_json::to_string_pretty(&json!({
         "status": "success",
         "path": path.display().to_string(),
         "matches_replaced": matches_found,
@@ -88,7 +87,7 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
         "old_line_count": old_lines,
         "new_line_count": new_lines
     }))
-    .map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())
 }
 
 /// Find and replace using multiple fuzzy matching strategies.
@@ -204,7 +203,7 @@ fn try_trailing_ws_ignored(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     let stripped_old = strip_trailing_ws(old_string);
     if !content.contains(&stripped_old) {
@@ -238,7 +237,7 @@ fn try_trimmed_lines(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     let trimmed_old: Vec<String> = old_string.lines().map(|l| l.trim().to_string()).collect();
     if trimmed_old.is_empty() {
@@ -265,7 +264,7 @@ fn try_case_insensitive(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     let lower_content = content.to_lowercase();
     let lower_old = old_string.to_lowercase();
@@ -288,7 +287,7 @@ fn try_case_insensitive_trimmed(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     let trimmed_old: Vec<String> = old_string
         .lines()
@@ -318,7 +317,7 @@ fn try_line_by_line_fuzzy(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     let old_trimmed: Vec<String> = old_string
         .lines()
@@ -352,7 +351,7 @@ fn try_context_tolerance(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     // Find the first line of old_string and search for it in content
     let first_line = old_string.lines().next()?.trim();
@@ -396,7 +395,7 @@ fn try_single_line_fallback(
     content: &str,
     old_string: &str,
     new_string: &str,
-    replace_all: bool,
+    _replace_all: bool,
 ) -> Option<(String, usize)> {
     if old_string.lines().count() != 1 {
         return None;

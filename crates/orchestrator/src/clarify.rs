@@ -34,6 +34,7 @@ fn default_timeout() -> u64 {
 
 /// Response to a single question.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)] // Spec-driven (P1-5): wired when clarify tool is implemented
 pub struct ClarifyResponse {
     /// The original question text (echoed back).
     pub question: String,
@@ -46,6 +47,7 @@ pub struct ClarifyResponse {
 
 /// Result returned to the agent after user responds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)] // Spec-driven (P1-5): wired when clarify tool is implemented
 pub struct ClarifyResult {
     /// Responses in question order.
     pub responses: Vec<ClarifyResponse>,
@@ -55,6 +57,7 @@ pub struct ClarifyResult {
 
 /// SSE event payload sent to the TUI when a question is posed.
 #[derive(Debug, Clone, Serialize)]
+#[allow(dead_code)] // Spec-driven (P1-5): wired when clarify tool is implemented
 pub struct ClarifyEvent {
     #[serde(rename = "type")]
     pub event_type: String,
@@ -64,6 +67,7 @@ pub struct ClarifyEvent {
 
 /// Response payload sent back from TUI when user answers.
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)] // Spec-driven (P1-5): wired when clarify tool is implemented
 pub struct ClarifyResponsePayload {
     pub id: String,
     pub responses: Vec<String>, // one per question, in order

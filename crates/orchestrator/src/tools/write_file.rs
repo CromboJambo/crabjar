@@ -34,12 +34,11 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
     let path = expand_path(path_str);
 
     // Create parent directories if they don't exist
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
+    if let Some(parent) = path.parent()
+        && !parent.exists() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Error creating parent directories: {}", e))?;
         }
-    }
 
     // Write the file (overwrite)
     fs::write(&path, &content)
@@ -48,22 +47,21 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
     let bytes_written = content.len();
     let lines_written = content.lines().count();
 
-    Ok(serde_json::to_string_pretty(&json!({
+    serde_json::to_string_pretty(&json!({
         "status": "success",
         "path": path.display().to_string(),
         "bytes_written": bytes_written,
         "lines_written": lines_written
     }))
-    .map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())
 }
 
 /// Expand leading ~ to the user's home directory.
 fn expand_path(path_str: &str) -> PathBuf {
-    if let Some(rest) = path_str.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
+    if let Some(rest) = path_str.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir() {
             return home.join(rest);
         }
-    }
     PathBuf::from(path_str)
 }
 
