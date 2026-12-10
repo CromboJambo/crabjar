@@ -536,6 +536,8 @@ impl OrchestratorMcpServer {
 pub async fn run_stdio_server() -> Result<(), Box<dyn std::error::Error>> {
     let server = OrchestratorMcpServer::new();
     let (stdin, stdout) = stdio();
-    serve_server(server, (stdin, stdout)).await?;
+    let running = serve_server(server, (stdin, stdout)).await?;
+    // Hold the RunningService alive and wait for the transport to close.
+    running.waiting().await?;
     Ok(())
 }

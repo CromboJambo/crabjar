@@ -1811,17 +1811,29 @@ async fn initialize_mcp_pool(crabjar_root: &std::path::Path) -> Arc<Mutex<mcp_cl
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Initialize tracing for structured logging.
-    tracing_subscriber::registry()
-        .with(fmt::layer())
-        .with(EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()))
-        .init();
-
     let cli = CliArgs::parse();
-
-    match cli.command.unwrap_or(SubCommand::Serve {
+    let command = cli.command.unwrap_or(SubCommand::Serve {
         bind: "127.0.0.1:3000".parse().unwrap(),
-    }) {
+    });
+
+    // For MCP stdio mode, logs must go to stderr — stdout is the JSON-RPC channel.
+    match &command {
+        SubCommand::McpStdio { .. } => {
+            tracing_subscriber::registry()
+                .with(fmt::layer().with_writer(std::io::stderr))
+                .with(EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()))
+                .init();
+        }
+        _ => {
+            // Initialize tracing for structured logging (HTTP mode: stdout is fine).
+            tracing_subscriber::registry()
+                .with(fmt::layer())
+                .with(EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()))
+                .init();
+        }
+    }
+
+    match command {
         SubCommand::McpStdio { workdir } => {
             info!("Starting MCP stdio server with workdir: {}", workdir);
             mcp_server::run_stdio_server()
