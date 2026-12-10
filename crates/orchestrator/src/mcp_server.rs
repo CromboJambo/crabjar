@@ -3,6 +3,8 @@
 //! External agents launch this as a subprocess and drive the lifecycle:
 //! Idle → Planning → Executing → Verifying → Done
 
+use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rmcp::{
@@ -27,12 +29,47 @@ use crate::typestate::{
 #[derive(Debug)]
 pub struct OrchestratorMcpServer {
     session: Arc<Mutex<Option<SessionState>>>,
+    snapshot_path: PathBuf,
+}
+
+/// Serializable snapshot of a session for persistence across restarts.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct SessionSnapshot {
+    state: String,
+    goal: Option<String>,
+    steps: Vec<StepSnapshot>,
+    completed_results: Vec<ResultSnapshot>,
+    summary: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct StepSnapshot {
+    description: String,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct ResultSnapshot {
+    action_id: String,
+    success: bool,
+    output: String,
+}
+
+/// Returns the path where session snapshots are stored.
+fn dirs_cache() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let dir = PathBuf::from(home).join(".cache").join("crabjar").join("orchestrator");
+    if !dir.exists() {
+        let _ = fs::create_dir_all(&dir);
+    }
+    dir.join("session_snapshot.json")
 }
 
 impl OrchestratorMcpServer {
     pub fn new() -> Self {
+        let snapshot_path = dirs_cache();
         Self {
             session: Arc::new(Mutex::new(None)),
+            snapshot_path,
         }
     }
 }
@@ -156,6 +193,127 @@ fn text_response(text: impl Into<String>) -> CallToolResponse {
 fn error_response(error: impl Into<String>) -> Result<CallToolResponse, ErrorData> {
     Ok(rmcp::model::CallToolResult::error(vec![ContentBlock::text(error.into())]).into())
 }
+
+impl OrchestratorMcpServer {
+    /// Saves the current session state to disk.
+    fn save_snapshot(&self) {
+        let guard = match self.session.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let Some(state) = &*guard else { return };
+
+        let snapshot = match state {
+            SessionState::Idle(_) => return, // Don't persist idle state
+            SessionState::Planning(p) => SessionSnapshot {
+                state: "planning".into(),
+                goal: p.core.goal.as_ref().map(|g| g.summary.clone()),
+                steps: p.plan.steps().iter().map(|s| StepSnapshot { description: s.description.clone() }).collect(),
+                completed_results: vec![],
+                summary: None,
+            },
+            SessionState::Executing(e) => SessionSnapshot {
+                state: "executing".into(),
+                goal: Some(e.committed_plan.goal.summary.clone()),
+                steps: e.committed_plan.steps.iter().map(|s| StepSnapshot { description: s.description.clone() }).collect(),
+                completed_results: e.completed_results.iter().map(|r| ResultSnapshot {
+                    action_id: r.action_id.to_string(),
+                    success: r.success,
+                    output: r.output.clone(),
+                }).collect(),
+                summary: None,
+            },
+            SessionState::Verifying(v) => SessionSnapshot {
+                state: "verifying".into(),
+                goal: v.core.goal.as_ref().map(|g| g.summary.clone()),
+                steps: vec![],
+                completed_results: v.results.iter().map(|r| ResultSnapshot {
+                    action_id: r.action_id.to_string(),
+                    success: r.success,
+                    output: r.output.clone(),
+                }).collect(),
+                summary: None,
+            },
+            SessionState::Done(d) => SessionSnapshot {
+                state: "done".into(),
+                goal: d.core.goal.as_ref().map(|g| g.summary.clone()),
+                steps: vec![],
+                completed_results: vec![],
+                summary: Some(d.outcome.summary.clone()),
+            },
+        };
+
+        if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
+            let _ = fs::write(&self.snapshot_path, json);
+        }
+    }
+
+    /// Loads a session snapshot from disk and reconstructs the state.
+    fn load_snapshot(&mut self) -> bool {
+        if !self.snapshot_path.exists() {
+            return false;
+        }
+        let Ok(content) = fs::read_to_string(&self.snapshot_path) else { return false };
+        let Ok(snapshot): Result<SessionSnapshot, _> = serde_json::from_str(&content) else { return false };
+
+        // Don't restore done sessions — start fresh
+        if snapshot.state == "done" || snapshot.state == "idle" {
+            return false;
+        }
+        let Some(goal_summary) = &snapshot.goal else { return false };
+
+        let workspace = std::env::current_dir().unwrap_or_else(|_| ".".into()).to_string_lossy().to_string();
+        let context = AgentContext::new(workspace);
+        let goal = Goal::new(goal_summary);
+
+        match snapshot.state.as_str() {
+            "planning" => {
+                let idle = IdleSession::new(context);
+                let mut state = match idle.plan(goal) {
+                    Ok(p) => SessionState::Planning(p),
+                    Err(_) => return false,
+                };
+                if let SessionState::Planning(ref mut p) = state {
+                    for step in &snapshot.steps {
+                        p.add_step(PlanStep::new(step.description.clone(), ActionSpec::new("step", json!({}))));
+                    }
+                }
+                *self.session.lock().unwrap() = Some(state);
+                true
+            }
+            "executing" => {
+                let idle = IdleSession::new(context);
+                let mut planning = match idle.plan(goal) {
+                    Ok(p) => p,
+                    Err(_) => return false,
+                };
+                for step in &snapshot.steps {
+                    planning.add_step(PlanStep::new(step.description.clone(), ActionSpec::new("step", json!({}))));
+                }
+                planning.mark_plan_complete();
+                let mut executing = match planning.commit_plan() {
+                    Ok(e) => e,
+                    Err(_) => return false,
+                };
+                for r in &snapshot.completed_results {
+                    if let Some(id) = uuid::Uuid::parse_str(&r.action_id).ok() {
+                        let result = if r.success {
+                            ExecutionResult::success(id, &r.output)
+                        } else {
+                            ExecutionResult::failure(id, &r.output)
+                        };
+                        executing.record_result(result);
+                    }
+                }
+                *self.session.lock().unwrap() = Some(SessionState::Executing(executing));
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+
 
 impl ServerHandler for OrchestratorMcpServer {
     fn get_info(&self) -> InitializeResult {
@@ -307,6 +465,7 @@ impl OrchestratorMcpServer {
         match idle.plan(goal) {
             Ok(planning) => {
                 *self.session.lock().unwrap() = Some(SessionState::Planning(planning));
+                self.save_snapshot();
                 Ok(text_response(format!(
                     "Session initialized. State: planning. Goal: {}",
                     goal_str
@@ -330,6 +489,8 @@ impl OrchestratorMcpServer {
                 p.add_step(step);
                 let count = p.plan.steps().len();
                 *guard = Some(SessionState::Planning(p));
+                drop(guard);
+                self.save_snapshot();
                 Ok(text_response(format!(
                     "Step added. Plan now has {} steps.",
                     count
@@ -356,6 +517,8 @@ impl OrchestratorMcpServer {
                     Ok(executing) => {
                         let count = executing.committed_plan.steps.len();
                         *guard = Some(SessionState::Executing(executing));
+                        drop(guard);
+                        self.save_snapshot();
                         Ok(text_response(format!(
                             "Plan committed with {} steps. State: executing.",
                             count
@@ -411,6 +574,8 @@ impl OrchestratorMcpServer {
                 let completed = e.completed_results.len();
                 let total = e.committed_plan.steps.len();
                 *guard = Some(SessionState::Executing(e));
+                drop(guard);
+                self.save_snapshot();
                 Ok(text_response(format!(
                     "Action {} recorded. {} of {} steps completed.",
                     action_id,
@@ -437,6 +602,8 @@ impl OrchestratorMcpServer {
                 let verifying = e.complete_actions();
                 let count = verifying.results.len();
                 *guard = Some(SessionState::Verifying(verifying));
+                drop(guard);
+                self.save_snapshot();
                 Ok(text_response(format!(
                     "All actions complete. State: verifying. {} results recorded.",
                     count
@@ -467,6 +634,8 @@ impl OrchestratorMcpServer {
                 let outcome = FinalOutcome::success(summary.to_string());
                 let done = v.accept(outcome);
                 *guard = Some(SessionState::Done(done));
+                drop(guard);
+                self.save_snapshot();
                 Ok(text_response(format!(
                     "Session completed successfully. State: done. Summary: {}",
                     summary
@@ -500,6 +669,8 @@ impl OrchestratorMcpServer {
                 };
                 let planning = v.reject(rejection);
                 *guard = Some(SessionState::Planning(planning));
+                drop(guard);
+                self.save_snapshot();
                 Ok(text_response(format!(
                     "Verification rejected: {}. State: planning (re-plan).",
                     reason
@@ -532,7 +703,10 @@ impl OrchestratorMcpServer {
 
 /// Run the MCP server over stdio transport.
 pub async fn run_stdio_server() -> Result<(), Box<dyn std::error::Error>> {
-    let server = OrchestratorMcpServer::new();
+    let mut server = OrchestratorMcpServer::new();
+    if server.load_snapshot() {
+        eprintln!("[orchestrator] Restored session from snapshot");
+    }
     let (stdin, stdout) = stdio();
     let running = serve_server(server, (stdin, stdout)).await?;
     // Hold the RunningService alive and wait for the transport to close.
