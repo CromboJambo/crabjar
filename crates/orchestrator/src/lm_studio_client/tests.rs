@@ -1,5 +1,6 @@
 //! Tests for lm_studio_client submodules.
 
+use super::session::{SessionState, SessionStore};
 use super::*;
 use serial_test::serial;
 
@@ -102,9 +103,10 @@ fn endpoint_from_env_invalid_defaults_to_openai() {
 }
 
 #[test]
+#[serial]
 fn config_from_env_defaults() {
+    clear_backend_env();
     unsafe {
-        std::env::remove_var("LM_STUDIO_URL");
         std::env::remove_var("LM_STUDIO_MODEL");
         std::env::remove_var("LM_STUDIO_CONTEXT_LENGTH");
         std::env::remove_var("LM_STUDIO_TEMPERATURE");
@@ -113,7 +115,9 @@ fn config_from_env_defaults() {
     }
 
     let config = UnslothStudioConfig::from_env();
-    assert_eq!(config.base_url, "http://127.0.0.1:1234");
+    // No env vars set → documented defaults (the old ":1234" expectation was
+    // leftover-state rot; nothing in the suite sets that URL anymore).
+    assert_eq!(config.base_url, "http://127.0.0.1:8081");
     assert_eq!(config.default_model, "local-model");
     assert!(config.api_token.is_none());
     assert!(config.default_context_length.is_none());
@@ -132,6 +136,7 @@ fn config_endpoint_url_constructed() {
         default_context_length: None,
         default_temperature: None,
         default_max_output_tokens: None,
+        backend: BackendKind::UnslothStudio,
     };
     assert_eq!(
         config.endpoint_url(),
@@ -150,6 +155,7 @@ fn config_endpoint_url_native() {
         default_context_length: None,
         default_temperature: None,
         default_max_output_tokens: None,
+        backend: BackendKind::UnslothStudio,
     };
     assert_eq!(config.endpoint_url(), "http://example.com:8080/api/v1/chat");
 }
@@ -165,6 +171,7 @@ fn config_endpoint_url_anthropic() {
         default_context_length: None,
         default_temperature: None,
         default_max_output_tokens: None,
+        backend: BackendKind::UnslothStudio,
     };
     assert_eq!(config.endpoint_url(), "http://example.com:8080/v1/messages");
 }
@@ -220,6 +227,7 @@ fn unified_chat_request_from_config() {
         default_context_length: Some(4096),
         default_temperature: Some(0.7),
         default_max_output_tokens: Some(1024),
+        backend: BackendKind::UnslothStudio,
     };
     let req = UnifiedChatRequest::from_config(&config, "hello".to_string(), None);
     assert_eq!(req.model, "test-model");
@@ -240,6 +248,7 @@ fn unified_chat_request_from_config_with_prev_id() {
         default_context_length: None,
         default_temperature: None,
         default_max_output_tokens: None,
+        backend: BackendKind::UnslothStudio,
     };
     let prev_id = Some("resp-123".to_string());
     let req = UnifiedChatRequest::from_config(&config, "world".to_string(), prev_id.clone());
@@ -310,7 +319,9 @@ fn session_store_create_and_get() {
         .unwrap_or_default()
         .as_millis();
     let store = SessionStore::new(format!("/tmp/test-sessions-get-{}.db", ts));
-    let session_id = store.create_session(Some("Test system".to_string())).unwrap();
+    let session_id = store
+        .create_session(Some("Test system".to_string()))
+        .unwrap();
     let state = store.get_session(&session_id).unwrap();
     assert_eq!(state.response_id, None);
     assert!(state.message_history.is_empty());
@@ -427,8 +438,12 @@ fn endpoint_mistralrs_path() {
 }
 
 #[test]
+#[serial]
 fn endpoint_mistralrs_from_env() {
     unsafe {
+        // UNSLOTH_STUDIO_ENDPOINT takes precedence — clear it so the legacy
+        // LM_STUDIO_ENDPOINT var this test exercises actually applies.
+        std::env::remove_var("UNSLOTH_STUDIO_ENDPOINT");
         std::env::set_var("LM_STUDIO_ENDPOINT", "mistralrs");
     }
     let ep = UnslothStudioEndpoint::from_env();
@@ -449,6 +464,7 @@ fn config_endpoint_url_mistralrs_default() {
         default_context_length: None,
         default_temperature: None,
         default_max_output_tokens: None,
+        backend: BackendKind::UnslothStudio,
     };
     // Should use base_url when serve_base_url is None
     assert_eq!(
@@ -468,6 +484,7 @@ fn config_endpoint_url_mistralrs_with_serve() {
         default_context_length: None,
         default_temperature: None,
         default_max_output_tokens: None,
+        backend: BackendKind::UnslothStudio,
     };
     assert_eq!(
         config.endpoint_url(),
@@ -476,7 +493,9 @@ fn config_endpoint_url_mistralrs_with_serve() {
 }
 
 #[test]
+#[serial]
 fn config_from_env_with_all_vars() {
+    clear_backend_env();
     unsafe {
         std::env::set_var("LM_STUDIO_URL", "http://custom:9999");
         std::env::set_var("LM_STUDIO_MODEL", "my-model");
@@ -505,4 +524,196 @@ fn config_from_env_with_all_vars() {
         std::env::remove_var("LM_API_TOKEN");
         std::env::remove_var("MISTRALRS_SERVE_URL");
     }
+}
+
+// ---------------------------------------------------------------------------
+// I1 pesti backend seam
+// ---------------------------------------------------------------------------
+
+fn clear_backend_env() {
+    unsafe {
+        std::env::remove_var("PESTI_SERVER_URL");
+        std::env::remove_var("CRABJAR_INFERENCE_BACKEND");
+        std::env::remove_var("UNSLOTH_STUDIO_URL");
+        std::env::remove_var("LM_STUDIO_URL");
+        std::env::remove_var("UNSLOTH_STUDIO_ENDPOINT");
+        std::env::remove_var("LM_STUDIO_ENDPOINT");
+    }
+}
+
+#[test]
+#[serial]
+fn config_from_env_pesti_url() {
+    clear_backend_env();
+    unsafe {
+        std::env::set_var("PESTI_SERVER_URL", "http://ftw3:8085");
+    }
+    let config = UnslothStudioConfig::from_env();
+    assert_eq!(config.backend, BackendKind::Pesti);
+    assert_eq!(config.base_url, "http://ftw3:8085");
+    // pesti only speaks the OpenAI-compatible protocol
+    assert_eq!(config.endpoint, UnslothStudioEndpoint::Openai);
+    assert_eq!(
+        config.endpoint_url(),
+        "http://ftw3:8085/v1/chat/completions"
+    );
+    clear_backend_env();
+}
+
+#[test]
+#[serial]
+fn config_from_env_pesti_flag_default_url() {
+    clear_backend_env();
+    unsafe {
+        std::env::set_var("CRABJAR_INFERENCE_BACKEND", "pesti");
+    }
+    let config = UnslothStudioConfig::from_env();
+    assert_eq!(config.backend, BackendKind::Pesti);
+    assert_eq!(config.base_url, DEFAULT_PESTI_URL);
+    clear_backend_env();
+}
+
+#[test]
+#[serial]
+fn config_from_env_pesti_forces_openai_endpoint() {
+    clear_backend_env();
+    unsafe {
+        std::env::set_var("PESTI_SERVER_URL", "http://ftw3:8085");
+        std::env::set_var("UNSLOTH_STUDIO_ENDPOINT", "native");
+    }
+    let config = UnslothStudioConfig::from_env();
+    assert_eq!(config.endpoint, UnslothStudioEndpoint::Openai);
+    clear_backend_env();
+}
+
+#[test]
+#[serial]
+fn config_from_env_default_is_unsloth() {
+    clear_backend_env();
+    let config = UnslothStudioConfig::from_env();
+    assert_eq!(config.backend, BackendKind::UnslothStudio);
+    assert_eq!(config.base_url, "http://127.0.0.1:8081");
+}
+
+#[test]
+fn backend_kind_display() {
+    assert_eq!(BackendKind::Pesti.to_string(), "pesti");
+    assert_eq!(BackendKind::UnslothStudio.to_string(), "unsloth-studio");
+}
+
+#[test]
+fn model_info_parses_pesti_list_shape() {
+    // Exact shape pesti-server's GET /v1/models returns.
+    let body = serde_json::json!({
+        "object": "list",
+        "data": [
+            {"id": "Qwen3.8-27B-Q4_K_M.gguf", "object": "model", "created": 1733875200, "owned_by": "pesti"}
+        ]
+    });
+    let data = body.get("data").cloned().unwrap();
+    let models: Vec<ModelInfo> = serde_json::from_value(data).unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "Qwen3.8-27B-Q4_K_M.gguf");
+    assert_eq!(models[0].owned_by.as_deref(), Some("pesti"));
+}
+
+/// Spawns a TCP server that serves `response` once per connection (up to `times`).
+fn spawn_mock_server(response: String, times: usize) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+    let addr = listener.local_addr().expect("local addr");
+    std::thread::spawn(move || {
+        for _ in 0..times {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf); // best-effort drain of the request
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            }
+        }
+    });
+    format!("http://{}", addr)
+}
+
+fn http_response(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+        status,
+        body.len(),
+        body
+    )
+}
+
+#[tokio::test]
+#[serial]
+async fn list_models_parses_mock_server() {
+    clear_backend_env();
+    let body = r#"{"object":"list","data":[{"id":"m1.gguf","object":"model","created":1,"owned_by":"pesti"}]}"#;
+    let base = spawn_mock_server(http_response("200 OK", body), 1);
+    unsafe {
+        std::env::set_var("PESTI_SERVER_URL", &base);
+    }
+    let client = UnslothStudioClient::from_env();
+    let models = client.list_models().await.expect("list_models ok");
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "m1.gguf");
+    clear_backend_env();
+}
+
+#[tokio::test]
+#[serial]
+async fn model_not_loaded_produces_typed_http_error() {
+    // AC3: pesti's "model not loaded" response must surface as a typed error,
+    // never as a silent fallback or panic.
+    clear_backend_env();
+    let body = r#"{"error":"model not loaded"}"#;
+    let base = spawn_mock_server(http_response("404 Not Found", body), 1);
+    unsafe {
+        std::env::set_var("PESTI_SERVER_URL", &base);
+    }
+    let client = UnslothStudioClient::from_env();
+    let err = client
+        .unload_model("missing.gguf")
+        .await
+        .expect_err("unloaded model must error");
+    match err {
+        UnslothStudioError::HttpError {
+            status,
+            body: b,
+            endpoint,
+        } => {
+            assert_eq!(status, 404);
+            assert!(b.contains("model not loaded"), "body preserved: {}", b);
+            assert!(
+                endpoint.contains("/v1/models/unload"),
+                "endpoint: {}",
+                endpoint
+            );
+        }
+        other => panic!("expected HttpError, got {:?}", other),
+    }
+    clear_backend_env();
+}
+
+#[tokio::test]
+#[serial]
+async fn unreachable_backend_produces_typed_error() {
+    // AC3: connection failure must be a typed RequestError, not a hang or fallback.
+    clear_backend_env();
+    unsafe {
+        std::env::set_var("PESTI_SERVER_URL", "http://127.0.0.1:1");
+    }
+    let client = UnslothStudioClient::from_env();
+    let err = client
+        .list_models()
+        .await
+        .expect_err("unreachable backend must error");
+    assert!(
+        matches!(err, UnslothStudioError::RequestError(_)),
+        "expected RequestError, got {:?}",
+        err
+    );
+    clear_backend_env();
 }

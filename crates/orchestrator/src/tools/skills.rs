@@ -252,7 +252,12 @@ mod tests {
         let result = handle_skills_list(&[]).await;
         assert!(result.is_ok());
         let value: Value = serde_json::from_str(&result.unwrap()).unwrap();
-        assert!(value["count"].as_u64().unwrap_or(0) >= 0);
+        // count must be present and numeric (the old `>= 0` check was vacuous
+        // for u64 — clippy absurd_extreme_comparisons).
+        assert!(
+            value["count"].as_u64().is_some(),
+            "count field missing or not a number"
+        );
     }
 
     #[tokio::test]

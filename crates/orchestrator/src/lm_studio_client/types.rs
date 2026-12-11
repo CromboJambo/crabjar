@@ -59,8 +59,40 @@ impl UnslothStudioEndpoint {
 }
 
 // ---------------------------------------------------------------------------
+// Backend selection
+// ---------------------------------------------------------------------------
+
+/// Which inference backend an agent session is talking to.
+///
+/// Lives here (next to `UnslothStudioConfig`) because the client config owns
+/// the backend identity; `orchestrator::backend` re-exports it so existing
+/// import paths keep working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BackendKind {
+    /// Unsloth Studio (native / OpenAI-compat / Anthropic-compat endpoints).
+    #[default]
+    UnslothStudio,
+    /// pesti-server — pure-Rust inference server, OpenAI-compatible API
+    /// (`/v1/chat/completions`, `/v1/models`, `/v1/models/load|unload`, `/health`).
+    Pesti,
+}
+
+impl std::fmt::Display for BackendKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnslothStudio => write!(f, "unsloth-studio"),
+            Self::Pesti => write!(f, "pesti"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
+
+/// Default pesti-server URL when `CRABJAR_INFERENCE_BACKEND=pesti` is set
+/// without an explicit `PESTI_SERVER_URL`.
+pub const DEFAULT_PESTI_URL: &str = "http://127.0.0.1:8085";
 
 /// Configuration for connecting to Unsloth Studio.
 #[derive(Debug, Clone)]
@@ -81,18 +113,46 @@ pub struct UnslothStudioConfig {
     pub default_temperature: Option<f64>,
     /// Default max output tokens.
     pub default_max_output_tokens: Option<i64>,
+    /// Which inference backend this config points at.
+    ///
+    /// Set automatically by [`UnslothStudioConfig::from_env`] when
+    /// `PESTI_SERVER_URL` is set or `CRABJAR_INFERENCE_BACKEND=pesti`.
+    pub backend: BackendKind,
 }
 
 impl UnslothStudioConfig {
     /// Loads configuration from environment variables.
+    ///
+    /// Backend selection: `PESTI_SERVER_URL` (or `CRABJAR_INFERENCE_BACKEND=pesti`)
+    /// routes to a pesti-server via its OpenAI-compatible endpoint; otherwise the
+    /// Unsloth Studio defaults apply.
     pub fn from_env() -> Self {
-        let base_url = env::var("UNSLOTH_STUDIO_URL")
-            .or_else(|_| env::var("LM_STUDIO_URL"))
-            .unwrap_or_else(|_| "http://127.0.0.1:8081".to_string());
+        // I1 pesti seam: pesti-server only speaks the OpenAI-compatible protocol,
+        // so selecting it forces the Openai endpoint regardless of
+        // UNSLOTH_STUDIO_ENDPOINT.
+        let pesti_url = env::var("PESTI_SERVER_URL").ok();
+        let backend_flag = env::var("CRABJAR_INFERENCE_BACKEND")
+            .ok()
+            .map(|v| v.to_ascii_lowercase());
+
+        let (backend, base_url, endpoint) =
+            if pesti_url.is_some() || backend_flag.as_deref() == Some("pesti") {
+                (
+                    BackendKind::Pesti,
+                    pesti_url.unwrap_or_else(|| DEFAULT_PESTI_URL.to_string()),
+                    UnslothStudioEndpoint::Openai,
+                )
+            } else {
+                (
+                    BackendKind::UnslothStudio,
+                    env::var("UNSLOTH_STUDIO_URL")
+                        .or_else(|_| env::var("LM_STUDIO_URL"))
+                        .unwrap_or_else(|_| "http://127.0.0.1:8081".to_string()),
+                    UnslothStudioEndpoint::from_env(),
+                )
+            };
 
         let serve_base_url = env::var("MISTRALRS_SERVE_URL").ok();
-
-        let endpoint = UnslothStudioEndpoint::from_env();
 
         let api_token = env::var("LM_API_TOKEN").ok();
 
@@ -124,6 +184,7 @@ impl UnslothStudioConfig {
             default_context_length,
             default_temperature,
             default_max_output_tokens,
+            backend,
         }
     }
 
@@ -140,6 +201,62 @@ impl UnslothStudioConfig {
         };
         format!("{}{}", base, self.endpoint.path())
     }
+}
+
+// ---------------------------------------------------------------------------
+// Model management (pesti-server /v1/models*, OpenAI-compatible listing)
+// ---------------------------------------------------------------------------
+
+/// A model entry from `GET /v1/models` (OpenAI-compatible list shape).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    /// Model identifier (e.g. GGUF filename or repo id).
+    pub id: String,
+    /// Object type — always `"model"` in the OpenAI list shape.
+    #[serde(default)]
+    pub object: String,
+    /// Creation timestamp (unix seconds) when provided.
+    #[serde(default)]
+    pub created: Option<i64>,
+    /// Owner label when provided (pesti reports `"pesti"`).
+    #[serde(default)]
+    pub owned_by: Option<String>,
+}
+
+/// Request body for `POST /v1/models/load` (pesti-server).
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelLoadRequest {
+    /// Path to the model file (GGUF) on the server host.
+    pub model_path: String,
+    /// Optional explicit model id; derived from the filename when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+}
+
+/// Response from `POST /v1/models/load` (pesti-server `ModelStatus`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelLoadStatus {
+    /// Model id the server registered.
+    pub id: String,
+    /// Resolved model path on the server.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Load timestamp (unix seconds) when reported.
+    #[serde(default)]
+    pub loaded_at: Option<i64>,
+    /// Status string — `"loaded"` on success.
+    #[serde(default)]
+    pub status: String,
+}
+
+/// Response from `POST /v1/models/unload` (pesti-server).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelUnloadStatus {
+    /// Model id that was unloaded.
+    pub id: String,
+    /// Status string — `"unloaded"` on success.
+    #[serde(default)]
+    pub status: String,
 }
 
 // ---------------------------------------------------------------------------

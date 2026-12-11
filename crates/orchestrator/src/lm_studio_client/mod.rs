@@ -31,13 +31,15 @@ mod error;
 mod prompt_types;
 mod prompt_validator;
 mod session;
+#[cfg(test)]
+mod tests;
 mod types;
 
 // Re-export public API
 #[allow(unused_imports)]
 pub use client::UnslothStudioClient;
 #[allow(unused_imports)]
-pub use error::ToolCallInfo;
+pub use error::{ToolCallInfo, UnslothStudioError};
 #[allow(unused_imports)]
 pub use prompt_types::{
     LabeledContent, PromptEnvelope, PromptMetadata, SourceLabel, compute_provenance,

@@ -1,6 +1,6 @@
 # Pesti Inference Backend: `BackendKind::Pesti`
 
-**Status:** Proposed  
+**Status:** Implemented (2026-12-11)  
 **Date:** December 10, 2026  
 **Author:** Agent (scoped from user direction)  
 **Related:** `specs/spec.md` §4 I1 / C1, `ORCHESTRATOR-MCP-INTEGRATION-SPEC.md`
@@ -58,3 +58,23 @@ unreachable until a second backend exists.
 - Which nodes run pesti-server today (ftw3 GPU expected; artix-box/lappy/sovnode?) — deployment note
   belongs in the mirror-lab manifest eventually.
 - Auth/CORS posture for pesti-server over tailscale (compare: jambo API server pattern).
+## Implementation Record (2026-12-11)
+
+- `BackendKind` moved to `lm_studio_client::types` (config owns backend identity), re-exported
+  from `orchestrator::backend` so existing paths keep working. New variant: `Pesti`.
+- Selection is env-driven at `UnslothStudioConfig::from_env()`: `PESTI_SERVER_URL` (or
+  `CRABJAR_INFERENCE_BACKEND=pesti`) → pesti-server, endpoint forced to OpenAI-compatible.
+  Default URL `http://127.0.0.1:8085`. No main.rs change needed — the existing
+  `UnslothStudioClient::from_env()` construction site picks up the backend automatically.
+- Client model management added: `list_models` (GET /v1/models), `load_model`
+  (POST /v1/models/load), `unload_model` (POST /v1/models/unload), `health_check` (GET /health).
+  Non-2xx responses (incl. pesti "model not loaded") surface as typed
+  `UnslothStudioError::HttpError { status, body, endpoint }`.
+- `InferenceBackend` trait extended with `list_models` / `load_model` / `unload_model`;
+  adapter maps client errors via `map_client_error` (HTTP → `BackendError` with status+body).
+- Metrics `model_id` fallback now reports the active backend kind instead of a hardcoded string.
+- Tests: 14 new (env selection ×4, display, list-shape parse, mock-server list/404/unreachable,
+  error mapping ×2) + revived orphaned `lm_studio_client/tests.rs` suite (was never wired into
+  mod.rs; fixed env races + stale expectations). `cargo test -p orchestrator`: 199 passed.
+- Not yet done: live end-to-end run against a running pesti-server with a real GGUF (no pesti
+  instance currently up in the lab); scheduler-side consumption of the model-management seam.

@@ -60,6 +60,152 @@ impl UnslothStudioClient {
         }
     }
 
+    /// Returns which inference backend this client is configured for.
+    pub fn backend_kind(&self) -> BackendKind {
+        self.config.backend
+    }
+
+    // -----------------------------------------------------------------------
+    // Model management (I1 pesti seam)
+    // -----------------------------------------------------------------------
+    //
+    // These hit pesti-server's management API (`/v1/models`, `/v1/models/load`,
+    // `/v1/models/unload`) and the OpenAI-compatible listing shape that Unsloth
+    // Studio also exposes. Non-2xx responses (including pesti's "model not
+    // loaded" errors) surface as typed `UnslothStudioError::HttpError` — never
+    // as a silent fallback.
+
+    /// Lists models the backend currently has loaded (`GET /v1/models`).
+    pub async fn list_models(&self) -> Result<Vec<ModelInfo>, UnslothStudioError> {
+        let url = format!("{}/v1/models", self.config.base_url);
+        let mut builder = self.http_client.get(&url);
+        if let Some(ref token) = self.config.api_token {
+            builder = builder.bearer_auth(token);
+        }
+
+        let response = builder
+            .send()
+            .await
+            .map_err(|e| UnslothStudioError::RequestError(format!("list models: {}", e)))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(UnslothStudioError::HttpError {
+                status: status.as_u16(),
+                body,
+                endpoint: format!("{}:/v1/models", self.config.backend),
+            });
+        }
+
+        let json: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|e| UnslothStudioError::ParseError(format!("list models: {}", e)))?;
+
+        let data = json
+            .get("data")
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+        serde_json::from_value(data)
+            .map_err(|e| UnslothStudioError::ParseError(format!("list models data: {}", e)))
+    }
+
+    /// Loads a model into the backend's memory (`POST /v1/models/load`, pesti-server).
+    pub async fn load_model(
+        &self,
+        model_path: &str,
+        model_id: Option<&str>,
+    ) -> Result<ModelLoadStatus, UnslothStudioError> {
+        let url = format!("{}/v1/models/load", self.config.base_url);
+        let body = ModelLoadRequest {
+            model_path: model_path.to_string(),
+            model_id: model_id.map(String::from),
+        };
+
+        let mut builder = self.http_client.post(&url).json(&body);
+        if let Some(ref token) = self.config.api_token {
+            builder = builder.bearer_auth(token);
+        }
+
+        let response = builder
+            .send()
+            .await
+            .map_err(|e| UnslothStudioError::RequestError(format!("load model: {}", e)))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(UnslothStudioError::HttpError {
+                status: status.as_u16(),
+                body,
+                endpoint: format!("{}:/v1/models/load", self.config.backend),
+            });
+        }
+
+        response
+            .json::<ModelLoadStatus>()
+            .await
+            .map_err(|e| UnslothStudioError::ParseError(format!("load model: {}", e)))
+    }
+
+    /// Unloads a model from the backend (`POST /v1/models/unload`, pesti-server).
+    pub async fn unload_model(&self, model: &str) -> Result<ModelUnloadStatus, UnslothStudioError> {
+        let url = format!("{}/v1/models/unload", self.config.base_url);
+        let body = serde_json::json!({ "model": model });
+
+        let mut builder = self.http_client.post(&url).json(&body);
+        if let Some(ref token) = self.config.api_token {
+            builder = builder.bearer_auth(token);
+        }
+
+        let response = builder
+            .send()
+            .await
+            .map_err(|e| UnslothStudioError::RequestError(format!("unload model: {}", e)))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(UnslothStudioError::HttpError {
+                status: status.as_u16(),
+                body,
+                endpoint: format!("{}:/v1/models/unload", self.config.backend),
+            });
+        }
+
+        response
+            .json::<ModelUnloadStatus>()
+            .await
+            .map_err(|e| UnslothStudioError::ParseError(format!("unload model: {}", e)))
+    }
+
+    /// Probes `GET /health` — reachability check for placement decisions.
+    pub async fn health_check(&self) -> Result<serde_json::Value, UnslothStudioError> {
+        let url = format!("{}/health", self.config.base_url);
+        let response = self
+            .http_client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| UnslothStudioError::RequestError(format!("health check: {}", e)))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(UnslothStudioError::HttpError {
+                status: status.as_u16(),
+                body,
+                endpoint: format!("{}:/health", self.config.backend),
+            });
+        }
+
+        response
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|e| UnslothStudioError::ParseError(format!("health check: {}", e)))
+    }
+
     /// Sets the session store for persistence.
     pub fn with_session_store(mut self, store: SessionStore) -> Self {
         self.session_store = Some(store);
