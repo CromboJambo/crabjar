@@ -1,9 +1,8 @@
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::image_ops::{crop_image_region, detect_mime_from_extension};
     use crate::{VisionClient, VisionConfig, VisionError};
-    use image::{ImageEncoder, RgbaImage};
+    use image::ImageEncoder;
 
     use std::sync::{Mutex, OnceLock};
 
@@ -16,11 +15,23 @@ mod tests {
 
     #[test]
     fn test_detect_mime_from_extension() {
-        assert_eq!(detect_mime_from_extension("/path/to/image.png"), "image/png");
-        assert_eq!(detect_mime_from_extension("/path/to/photo.jpg"), "image/jpeg");
-        assert_eq!(detect_mime_from_extension("/path/to/pic.jpeg"), "image/jpeg");
+        assert_eq!(
+            detect_mime_from_extension("/path/to/image.png"),
+            "image/png"
+        );
+        assert_eq!(
+            detect_mime_from_extension("/path/to/photo.jpg"),
+            "image/jpeg"
+        );
+        assert_eq!(
+            detect_mime_from_extension("/path/to/pic.jpeg"),
+            "image/jpeg"
+        );
         assert_eq!(detect_mime_from_extension("/path/to/anim.gif"), "image/gif");
-        assert_eq!(detect_mime_from_extension("/path/to/img.webp"), "image/webp");
+        assert_eq!(
+            detect_mime_from_extension("/path/to/img.webp"),
+            "image/webp"
+        );
         assert_eq!(detect_mime_from_extension("/path/to/file"), "image/png"); // Default
     }
 
@@ -152,7 +163,10 @@ mod tests {
         });
 
         let analysis = client.parse_response(&response, "/test/image.png").unwrap();
-        assert_eq!(analysis.analysis, "The image shows a cat sitting on a chair.");
+        assert_eq!(
+            analysis.analysis,
+            "The image shows a cat sitting on a chair."
+        );
         assert_eq!(analysis.model, "test-model");
         assert_eq!(analysis.source, "/test/image.png");
         assert_eq!(analysis.tokens_used, Some(42));
@@ -169,7 +183,9 @@ mod tests {
         };
         let client = VisionClient::new(config);
 
-        let result = client.analyze("/nonexistent/image.png", "What is this?").await;
+        let result = client
+            .analyze("/nonexistent/image.png", "What is this?")
+            .await;
         assert!(result.is_err());
         assert!(matches!(
             result.unwrap_err(),
@@ -190,12 +206,9 @@ mod tests {
         let mut png_bytes = Vec::new();
         {
             let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
-            encoder.write_image(
-                img.as_raw(),
-                10,
-                10,
-                image::ExtendedColorType::Rgba8,
-            ).unwrap();
+            encoder
+                .write_image(img.as_raw(), 10, 10, image::ExtendedColorType::Rgba8)
+                .unwrap();
         }
 
         // Crop a 5x5 region from the center
@@ -211,8 +224,8 @@ mod tests {
         let rgba = decoded.to_rgba8();
         let pixel = rgba.get_pixel(0, 0);
         assert_eq!(pixel[0], 255); // R
-        assert_eq!(pixel[1], 0);   // G
-        assert_eq!(pixel[2], 0);   // B
+        assert_eq!(pixel[1], 0); // G
+        assert_eq!(pixel[2], 0); // B
     }
 
     #[test]
@@ -228,18 +241,15 @@ mod tests {
         let mut png_bytes = Vec::new();
         {
             let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
-            encoder.write_image(
-                img.as_raw(),
-                10,
-                10,
-                image::ExtendedColorType::Rgba8,
-            ).unwrap();
+            encoder
+                .write_image(img.as_raw(), 10, 10, image::ExtendedColorType::Rgba8)
+                .unwrap();
         }
 
         // Request a region that extends beyond bounds — should clamp
         let cropped = crop_image_region(&png_bytes, 5, 5, 20, 20).unwrap();
         let decoded = image::load_from_memory(&cropped).unwrap();
-        assert_eq!(decoded.width(), 5);  // Clamped to 10-5=5
+        assert_eq!(decoded.width(), 5); // Clamped to 10-5=5
         assert_eq!(decoded.height(), 5); // Clamped to 10-5=5
     }
 
@@ -256,12 +266,9 @@ mod tests {
         let mut png_bytes = Vec::new();
         {
             let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
-            encoder.write_image(
-                img.as_raw(),
-                10,
-                10,
-                image::ExtendedColorType::Rgba8,
-            ).unwrap();
+            encoder
+                .write_image(img.as_raw(), 10, 10, image::ExtendedColorType::Rgba8)
+                .unwrap();
         }
 
         // x1 >= x2 after clamping should produce zero-width crop -> RegionError
@@ -300,7 +307,9 @@ mod tests {
         let path_str = path.to_str().unwrap();
 
         // Invalid region: x1 >= x2
-        let result = client.analyze_with_region(path_str, "What is this?", &[50, 0, 30, 100]).await;
+        let result = client
+            .analyze_with_region(path_str, "What is this?", &[50, 0, 30, 100])
+            .await;
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), VisionError::RegionError(_)));
     }

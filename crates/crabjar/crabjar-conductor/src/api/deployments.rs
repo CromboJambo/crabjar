@@ -3,6 +3,7 @@
 use crate::api::ConductorState;
 use crate::task_spec::TaskSpec;
 use axum::{Json, extract::Path};
+use serde::Deserialize;
 use serde_json::json;
 use tracing::info;
 
@@ -251,19 +252,39 @@ pub async fn pending_deployments(
     }
 }
 
+/// Request body for updating a deployment's status.
+///
+/// Typed extraction (instead of manual field reads off `serde_json::Value`)
+/// so malformed input is rejected at the boundary with 422 rather than
+/// silently coerced inside the handler.
+#[derive(Debug, Deserialize)]
+pub struct UpdateDeploymentStatusRequest {
+    /// New status: one of pending|running|completed|failed|cancelled|timeout.
+    pub status: String,
+    /// Sandbox assigned to this deployment, if any.
+    #[serde(default)]
+    pub sandbox_id: Option<String>,
+    /// Structured outcome payload reported by the worker.
+    #[serde(default)]
+    pub outcome: Option<serde_json::Value>,
+    /// Error message when the deployment failed.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// POST /workers/deployments/{id}/status - Update deployment status (public).
 pub async fn update_deployment_status(
     axum::extract::State(conductor): axum::extract::State<ConductorState>,
     id: Path<String>,
-    Json(body): Json<serde_json::Value>,
+    Json(body): Json<UpdateDeploymentStatusRequest>,
 ) -> Json<serde_json::Value> {
     let deployment_id = id.0;
-    let status_str = body["status"].as_str().unwrap_or("").to_string();
-    let sandbox_id = body["sandbox_id"]
-        .as_str()
-        .map(std::string::ToString::to_string);
-    let outcome = body.get("outcome").cloned();
-    let error = body["error"].as_str().map(std::string::ToString::to_string);
+    let UpdateDeploymentStatusRequest {
+        status: status_str,
+        sandbox_id,
+        outcome,
+        error,
+    } = body;
 
     if status_str.is_empty() {
         return Json(json!({

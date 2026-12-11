@@ -28,13 +28,18 @@ pub(crate) fn detect_mime_from_extension(path: &str) -> String {
 /// * `bytes` - Raw image bytes (PNG or JPEG)
 /// * `x1, y1` - Top-left corner of the crop rectangle
 /// * `x2, y2` - Bottom-right corner of the crop rectangle
-pub(crate) fn crop_image_region(bytes: &[u8], x1: u32, y1: u32, x2: u32, y2: u32) -> VisionResult<Vec<u8>> {
+pub(crate) fn crop_image_region(
+    bytes: &[u8],
+    x1: u32,
+    y1: u32,
+    x2: u32,
+    y2: u32,
+) -> VisionResult<Vec<u8>> {
     use image::{GenericImageView, ImageEncoder, RgbaImage};
 
     // Decode the source image
-    let img = image::load_from_memory(bytes).map_err(|e| {
-        VisionError::ImageProcessingError(format!("Failed to decode image: {}", e))
-    })?;
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| VisionError::ImageProcessingError(format!("Failed to decode image: {}", e)))?;
 
     let (width, height) = img.dimensions();
 
@@ -69,7 +74,12 @@ pub(crate) fn crop_image_region(bytes: &[u8], x1: u32, y1: u32, x2: u32, y2: u32
     {
         let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
         encoder
-            .write_image(cropped.as_raw(), crop_width, crop_height, image::ExtendedColorType::Rgba8)
+            .write_image(
+                cropped.as_raw(),
+                crop_width,
+                crop_height,
+                image::ExtendedColorType::Rgba8,
+            )
             .map_err(|e| {
                 VisionError::ImageProcessingError(format!("Failed to encode cropped PNG: {}", e))
             })?;

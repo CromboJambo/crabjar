@@ -93,12 +93,8 @@ pub fn generate_token(
         iat: now,
     };
 
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(AuthError::Encoding)
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(AuthError::Encoding)?;
+    encode(&Header::default(), &claims, &key).map_err(AuthError::Encoding)
 }
 
 /// Validate a token and return its claims.
@@ -109,12 +105,10 @@ pub fn validate_token(token: &str) -> Result<ConductorClaims, AuthError> {
     // We check expiration manually to provide better error messages
     validation.validate_exp = false;
 
-    let token_data = decode::<ConductorClaims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map_err(|e| AuthError::InvalidToken(e.to_string()))?;
+    let key = DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| AuthError::InvalidToken(e.to_string()))?;
+    let token_data = decode::<ConductorClaims>(token, &key, &validation)
+        .map_err(|e| AuthError::InvalidToken(e.to_string()))?;
 
     // Manual expiration check
     if Utc::now().timestamp() > token_data.claims.exp {
@@ -212,12 +206,8 @@ mod tests {
             iat: now - 200,
         };
 
-        let token = encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret("test-secret-expiry".as_bytes()),
-        )
-        .unwrap();
+        let key = EncodingKey::from_secret("test-secret-expiry".as_bytes()).unwrap();
+        let token = encode(&Header::default(), &claims, &key).unwrap();
 
         let result = validate_token(&token);
         // Should fail with Expired error

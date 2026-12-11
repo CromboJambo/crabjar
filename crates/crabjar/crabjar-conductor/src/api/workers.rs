@@ -1,7 +1,6 @@
 //! Worker-related API handlers.
 
 use crate::api::ConductorState;
-use crate::task_spec::TaskSpec;
 use axum::{Json, extract::Path};
 use serde_json::json;
 use tracing::info;

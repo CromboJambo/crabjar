@@ -171,6 +171,9 @@ impl TaskSpec {
         if self.outcome.definition_of_done.is_empty() {
             return Err("outcome.definition_of_done is required".to_string());
         }
+        if let Some(image) = &self.image {
+            validate_image_ref(image)?;
+        }
         Ok(())
     }
 
@@ -183,6 +186,35 @@ impl TaskSpec {
             )),
         }
     }
+}
+
+/// Validate a container image reference at the API boundary.
+///
+/// Task specs arrive over the network and `image` flows toward container
+/// runtimes, so anything outside the conservative charset Docker/Podman
+/// references allow (alphanumerics plus `. _ - / : @`) is rejected here —
+/// shell metacharacters, whitespace, and control characters never reach an
+/// execution context. A leading `-` is also refused so the value cannot be
+/// parsed as a runtime flag.
+fn validate_image_ref(image: &str) -> Result<(), String> {
+    if image.is_empty() {
+        return Err("image must not be empty".to_string());
+    }
+    if image.len() > 512 {
+        return Err("image reference exceeds 512 characters".to_string());
+    }
+    if image.starts_with('-') {
+        return Err(format!("image '{image}' must not start with '-'"));
+    }
+    if !image
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@'))
+    {
+        return Err(format!(
+            "image '{image}' contains invalid characters; allowed: alphanumeric and . _ - / : @"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -393,5 +425,43 @@ mod tests {
         // Empty JSON object should fail to parse as WorkerResources (missing required fields)
         let result: Result<WorkerResources, _> = serde_json::from_str("{}");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn task_spec_accepts_valid_image_refs() {
+        for image in [
+            "docker.io/library/rust:1.83",
+            "ghcr.io/crombojambo/crabjar-worker:latest",
+            "registry.example.com:5000/ns/img@sha256:abc123def",
+            "alpine",
+        ] {
+            let mut spec = valid_spec();
+            spec.image = Some(image.to_string());
+            assert!(spec.validate().is_ok(), "expected ok for {image}");
+        }
+    }
+
+    #[test]
+    fn task_spec_rejects_unsafe_image_refs() {
+        for image in [
+            "rust:latest; rm -rf /",
+            "rust\nlatest",
+            "evil image",
+            "$(whoami)/img:tag",
+            "img`id`",
+            "-rf /",
+            "",
+        ] {
+            let mut spec = valid_spec();
+            spec.image = Some(image.to_string());
+            assert!(spec.validate().is_err(), "expected error for {image:?}");
+        }
+    }
+
+    #[test]
+    fn task_spec_image_none_is_allowed() {
+        let mut spec = valid_spec();
+        spec.image = None;
+        assert!(spec.validate().is_ok());
     }
 }

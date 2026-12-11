@@ -61,8 +61,11 @@ universal-structure = { path = "../../universal-structure" }
 # Pesti semantic analyzers for code understanding
 pesti-structural-tokenizer.workspace = true
 
-# Authentication
-jsonwebtoken = { version = "10.3", features = ["rust_crypto"] }
+# Authentication. The aws_lc_rs backend resolves GHSA-c38w-74pg-36hr (Marvin)
+# by construction: HMAC/RSA go through AWS-LC (already in the tree via russh +
+# rustls), so no `rsa` crate is linked here at all. jsonwebtoken <=10's
+# rust_crypto backend pulled in the vulnerable rsa 0.9 instead.
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 
 # Caching (SHA-256 for decision cache keys)
 sha2 = { workspace = true }

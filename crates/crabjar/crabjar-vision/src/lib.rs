@@ -24,10 +24,9 @@
 //! ```
 
 use anyhow::Result;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use thiserror::Error;
 use tracing::{info, warn};
 
 mod error;
@@ -206,15 +205,12 @@ impl VisionClient {
     async fn load_image_bytes(&self, source: &str) -> VisionResult<(Vec<u8>, String)> {
         if source.starts_with("http://") || source.starts_with("https://") {
             info!(url = %source, "Downloading image from URL");
-            let response = self
-                .http_client
-                .get(source)
-                .send()
-                .await
-                .map_err(|e| VisionError::ImageLoadError {
+            let response = self.http_client.get(source).send().await.map_err(|e| {
+                VisionError::ImageLoadError {
                     image_source: source.to_string(),
                     reason: format!("Failed to download: {}", e),
-                })?;
+                }
+            })?;
 
             if !response.status().is_success() {
                 return Err(VisionError::ImageLoadError {
@@ -231,35 +227,38 @@ impl VisionClient {
                 .filter(|s| s.starts_with("image/"))
                 .unwrap_or_else(|| detect_mime_from_extension(source));
 
-            let bytes = response.bytes().await.map_err(|e| VisionError::ImageLoadError {
-                image_source: source.to_string(),
-                reason: format!("Failed to read response body: {}", e),
-            })?;
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|e| VisionError::ImageLoadError {
+                    image_source: source.to_string(),
+                    reason: format!("Failed to read response body: {}", e),
+                })?;
 
             Ok((bytes.to_vec(), content_type))
         } else {
             info!(path = %source, "Reading image from local file");
-            let bytes = tokio::fs::read(source).await.map_err(|e| VisionError::ImageLoadError {
-                image_source: source.to_string(),
-                reason: format!("Failed to read file: {}", e),
-            })?;
+            let bytes = tokio::fs::read(source)
+                .await
+                .map_err(|e| VisionError::ImageLoadError {
+                    image_source: source.to_string(),
+                    reason: format!("Failed to read file: {}", e),
+                })?;
 
             Ok((bytes, detect_mime_from_extension(source)))
         }
     }
     async fn load_image(&self, source: &str) -> VisionResult<(String, String)> {
-        let (bytes, mime_type) = if source.starts_with("http://") || source.starts_with("https://") {
+        let (bytes, mime_type) = if source.starts_with("http://") || source.starts_with("https://")
+        {
             // Download from URL
             info!(url = %source, "Downloading image from URL");
-            let response = self
-                .http_client
-                .get(source)
-                .send()
-                .await
-                .map_err(|e| VisionError::ImageLoadError {
+            let response = self.http_client.get(source).send().await.map_err(|e| {
+                VisionError::ImageLoadError {
                     image_source: source.to_string(),
                     reason: format!("Failed to download: {}", e),
-                })?;
+                }
+            })?;
 
             if !response.status().is_success() {
                 return Err(VisionError::ImageLoadError {
@@ -277,19 +276,24 @@ impl VisionClient {
                 .filter(|s| s.starts_with("image/"))
                 .unwrap_or_else(|| detect_mime_from_extension(source));
 
-            let bytes = response.bytes().await.map_err(|e| VisionError::ImageLoadError {
-                image_source: source.to_string(),
-                reason: format!("Failed to read response body: {}", e),
-            })?;
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|e| VisionError::ImageLoadError {
+                    image_source: source.to_string(),
+                    reason: format!("Failed to read response body: {}", e),
+                })?;
 
             (bytes.to_vec(), content_type)
         } else {
             // Read from local file
             info!(path = %source, "Reading image from local file");
-            let bytes = tokio::fs::read(source).await.map_err(|e| VisionError::ImageLoadError {
-                image_source: source.to_string(),
-                reason: format!("Failed to read file: {}", e),
-            })?;
+            let bytes = tokio::fs::read(source)
+                .await
+                .map_err(|e| VisionError::ImageLoadError {
+                    image_source: source.to_string(),
+                    reason: format!("Failed to read file: {}", e),
+                })?;
 
             let mime_type = detect_mime_from_extension(source);
             (bytes, mime_type)
@@ -348,7 +352,10 @@ impl VisionClient {
 
     /// Send the vision request to the API endpoint.
     async fn send_request(&self, request: &serde_json::Value) -> VisionResult<serde_json::Value> {
-        let url = format!("{}/chat/completions", self.config.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/chat/completions",
+            self.config.base_url.trim_end_matches('/')
+        );
 
         info!(url = %url, model = %self.config.model, "Sending vision request");
 
@@ -404,7 +411,9 @@ impl VisionClient {
         let content = message
             .get("content")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| VisionError::ParseError("Missing or non-string 'content' in message".to_string()))?
+            .ok_or_else(|| {
+                VisionError::ParseError("Missing or non-string 'content' in message".to_string())
+            })?
             .to_string();
 
         let tokens_used = response
