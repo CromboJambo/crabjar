@@ -25,6 +25,7 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
 
     // Layer 0: common (shared types, no workspace deps)
     map.insert("crabjar_lib", 0);
+    map.insert("home-lab-topology", 0); // lab topology as data structures + target resolution
 
     // Layer 1: substrate — low-level storage and isolation primitives
     map.insert("agent-context", 1); // memory
@@ -32,6 +33,7 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
     map.insert("crabjar-architecture", 1);
     map.insert("crabjar-artifact", 1);
     map.insert("crabjar-browser", 1);
+    map.insert("crabjar-browser-vault", 1); // bw CLI wrapper for browser automation credentials
     map.insert("crabjar-compress", 1);
     map.insert("crabjar-cron", 1);
     map.insert("crabjar-delegation", 1);
@@ -51,9 +53,12 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
     map.insert("crabjar-telemetry", 1); // telemetry
     map.insert("crabjar-train-dedup", 1);
     map.insert("crabjar-train-secret-stripper", 1);
+    map.insert("crabjar-vision", 1); // LLM vision client (alongside web-extract/web-search)
     map.insert("crabjar-web-extract", 1);
     map.insert("crabjar-web-search", 1);
     map.insert("hermes-struct-tok-pipeline", 1);
+    map.insert("pesti-structural", 1); // PEG structural grammar formalization
+    map.insert("pesti-structural-tokenizer", 1); // syn-based Rust structural tokenizer
     map.insert("slow-friend", 1);
     map.insert("universal-structure", 1);
     map.insert("vm-core", 1);
@@ -71,6 +76,8 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
     map.insert("crabjar-commit", 2);
     map.insert("crabjar-compress-mcp", 2);
     map.insert("crabjar-conductor", 2);
+    map.insert("crabjar-exec", 2); // Rhai code-execution engine binding crabjar tools
+    map.insert("crabjar-openhuman-engine", 2); // OpenHuman execution behind trust/annealing
     map.insert("crabjar-scheduler", 2);
     map.insert("crabjar-ssh-bastion", 2);
     map.insert("crabjar-tool-binding", 2);
@@ -78,11 +85,13 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
     map.insert("crabjar-train-extract", 2);
     map.insert("crabjar-train-filewatcher", 2);
     map.insert("crabjar-trust-manager", 2);
+    map.insert("riod-client", 2); // riod daemon JSON-RPC client (alongside github/clawhub clients)
 
     // Layer 3: runtime — execution runtime
     map.insert("analyze-mcp-server", 3);
     map.insert("crabjar-analyze", 3);
     map.insert("crabjar-code-audit-mcp", 3);
+    map.insert("crabjar-core-mcp", 3); // MCP server exposing substrate tools (read/write/patch/terminal)
     map.insert("crabjar-herdr-mcp", 3);
     map.insert("crabjar-mcp-tool-registry", 3);
     map.insert("crabjar-plugin", 3);
@@ -91,6 +100,7 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
     map.insert("crabjar-worker", 3);
     map.insert("kdeconnect-mcp", 3);
     map.insert("orchestrator", 3);
+    map.insert("phone-mcp", 3); // unified phone MCP (KDE Connect + SSH file access)
     map.insert("ssh-file-mcp", 3);
     map.insert("vm-bridge", 3); // axum-mux
 
@@ -112,6 +122,7 @@ pub fn crate_to_layer() -> HashMap<&'static str, usize> {
     map.insert("crabjar-commit-cli", 5);
     map.insert("crabjar-email-smtp", 5);
     map.insert("crabjar-host", 5); // host-binary
+    map.insert("crabjar-setup", 5); // ratatui TUI setup wizard (standalone binary)
     map.insert("crabjar-structured-aux", 5);
     map.insert("deploy", 5);
     map.insert("terrarium", 5);

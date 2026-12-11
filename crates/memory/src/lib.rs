@@ -6,9 +6,10 @@ pub mod loss_accounting;
 pub mod models;
 pub mod observer;
 pub mod schema;
+pub mod session_search;
 pub mod state_docs;
 pub mod store;
-pub mod waypoints;
+pub mod waypoints; // FTS5 session search index (moved from root crabjar lib so runtime layers can use it)
 
 pub use context::{
     ContextBudget, ContextError, ContextFragment, ContextFragmentBuilder, ContextQueryResult,

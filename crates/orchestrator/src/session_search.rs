@@ -38,7 +38,7 @@ pub async fn execute_session_search(
     let query = request.query.unwrap_or_default();
 
     // Use the library's SessionSearchIndex for FTS5-based search
-    let mut index = crabjar_lib::session_search::SessionSearchIndex::new();
+    let mut index = agent_context::session_search::SessionSearchIndex::new();
     let raw_results = index.search(&query, 20).map_err(|e| anyhow::anyhow!(e))?;
 
     let results: Vec<SearchResult> = raw_results

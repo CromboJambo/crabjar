@@ -406,7 +406,6 @@ pub mod cli_tool_commands;
 pub mod environment_awareness;
 pub mod feedback_integration;
 pub mod learning_loop;
-pub mod session_search;
 pub mod skill_instrumentation;
 
 pub use cli_commands::*;

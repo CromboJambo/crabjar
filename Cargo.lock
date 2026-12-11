@@ -7873,7 +7873,6 @@ dependencies = [
  "axum-server",
  "chrono",
  "clap",
- "crabjar",
  "crabjar-browser",
  "crabjar-browser-vault",
  "crabjar-delegation",

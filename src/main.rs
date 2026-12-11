@@ -246,7 +246,7 @@ async fn main() {
             }
         }
         Some(CliCommand::Session { command }) => {
-            let mut search = crabjar_lib::session_search::SessionSearchIndex::new();
+            let mut search = agent_context::session_search::SessionSearchIndex::new();
             match command {
                 crabjar_lib::SessionCommand::Search { query, limit } => {
                     match search.search(&query, limit) {

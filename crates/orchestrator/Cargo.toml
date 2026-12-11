@@ -40,7 +40,8 @@ uuid.workspace = true
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 
 # Security layer
-crabjar = { path = "../.." }
+# NOTE: root `crabjar` package dependency removed — unused in source and a
+# layer violation (runtime L3 → product L5). Shared types come from crabjar_lib (L0).
 crabjar-guard = { path = "../guard" }
 
 # Telemetry
