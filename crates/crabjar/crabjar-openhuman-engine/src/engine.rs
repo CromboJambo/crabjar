@@ -161,17 +161,12 @@ impl OpenHumanEngine {
             Some(path) => path,
             None => std::env::var("OPENHUMAN_CLI_PATH")
                 .or_else(|_| {
-                    which::which("openhuman-core")
-                        .map(|p| p.to_string_lossy().into_owned())
+                    which::which("openhuman-core").map(|p| p.to_string_lossy().into_owned())
                 })
                 .or_else(|_| {
-                    which::which("openhuman-cli")
-                        .map(|p| p.to_string_lossy().into_owned())
+                    which::which("openhuman-cli").map(|p| p.to_string_lossy().into_owned())
                 })
-                .or_else(|_| {
-                    which::which("openhuman")
-                        .map(|p| p.to_string_lossy().into_owned())
-                })
+                .or_else(|_| which::which("openhuman").map(|p| p.to_string_lossy().into_owned()))
                 .map_err(|_| {
                     EngineError::Config(
                         "openhuman-core not found. Set OPENHUMAN_CLI_PATH or config.cli_path."
@@ -276,7 +271,9 @@ impl OpenHumanEngine {
             cmd.output(),
         )
         .await
-        .map_err(|_| EngineError::MaxStepsExceeded { max_steps: input.timeout_secs })?
+        .map_err(|_| EngineError::MaxStepsExceeded {
+            max_steps: input.timeout_secs,
+        })?
         .map_err(|e| EngineError::Runtime(format!("Failed to spawn openhuman-core: {}", e)))?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
@@ -285,22 +282,23 @@ impl OpenHumanEngine {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             warn!(turn_id = %turn_id, exit_code = ?exit_code, "openhuman-core call failed");
-            
+
             // Record error in telemetry
             if let Some(telemetry) = &self.telemetry {
                 telemetry.record_error(&turn_id, &stderr.trim());
             }
-            
+
             // Record failure in guard
             if let Some(guard) = &self.guard {
                 if let Some(thread_id) = &input.thread_id {
                     guard.record_turn_failure(thread_id);
                 }
             }
-            
+
             return Err(EngineError::Runtime(format!(
                 "openhuman-core exited with {:?}: {}",
-                exit_code, stderr.trim()
+                exit_code,
+                stderr.trim()
             )));
         }
 
@@ -324,7 +322,8 @@ impl OpenHumanEngine {
                     text.to_string()
                 } else {
                     // Fallback: serialize the whole result
-                    serde_json::to_string_pretty(result_val).unwrap_or_else(|_| stdout.trim().to_string())
+                    serde_json::to_string_pretty(result_val)
+                        .unwrap_or_else(|_| stdout.trim().to_string())
                 };
 
                 TurnOutput {
@@ -353,12 +352,7 @@ impl OpenHumanEngine {
 
         // Record turn completion in telemetry
         if let Some(telemetry) = &self.telemetry {
-            telemetry.record_turn_end(
-                &turn_id,
-                response.tokens_used,
-                true,
-                response.duration_ms,
-            );
+            telemetry.record_turn_end(&turn_id, response.tokens_used, true, response.duration_ms);
         }
 
         // Record success in guard (for annealing)
@@ -413,7 +407,11 @@ impl OpenHumanEngine {
         arguments: &serde_json::Value,
     ) -> Result<(), EngineError> {
         match &self.guard {
-            Some(guard) => guard.check_action(thread_id, tool_name, arguments, true).await,
+            Some(guard) => {
+                guard
+                    .check_action(thread_id, tool_name, arguments, true)
+                    .await
+            }
             None => Ok(()), // Guard disabled
         }
     }

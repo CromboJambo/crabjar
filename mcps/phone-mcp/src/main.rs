@@ -44,7 +44,9 @@ pub struct ListRequest {
     pub path: String,
 }
 
-fn default_phone_path() -> String { ".".to_string() }
+fn default_phone_path() -> String {
+    ".".to_string()
+}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct FileRequest {
@@ -77,7 +79,9 @@ pub struct ExecRequest {
     pub timeout: u64,
 }
 
-fn default_exec_timeout() -> u64 { 30 }
+fn default_exec_timeout() -> u64 {
+    30
+}
 
 // ─── Server ─────────────────────────────────────────────────────────────────
 
@@ -87,8 +91,10 @@ pub struct PhoneServer;
 impl PhoneServer {
     fn ssh_args(&self) -> Vec<String> {
         vec![
-            "-o".to_string(), "StrictHostKeyChecking=no".to_string(),
-            "-o".to_string(), "ConnectTimeout=5".to_string(),
+            "-o".to_string(),
+            "StrictHostKeyChecking=no".to_string(),
+            "-o".to_string(),
+            "ConnectTimeout=5".to_string(),
             "crombo@192.168.1.42".to_string(),
         ]
     }
@@ -97,9 +103,7 @@ impl PhoneServer {
         let mut args = self.ssh_args();
         args.push(command.to_string());
 
-        let output = std::process::Command::new("ssh")
-            .args(&args)
-            .output()?;
+        let output = std::process::Command::new("ssh").args(&args).output()?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -107,14 +111,20 @@ impl PhoneServer {
         if output.status.success() {
             Ok(stdout)
         } else {
-            Err(anyhow::anyhow!("SSH command failed (exit {}): {}", output.status.code().unwrap_or(-1), stderr))
+            Err(anyhow::anyhow!(
+                "SSH command failed (exit {}): {}",
+                output.status.code().unwrap_or(-1),
+                stderr
+            ))
         }
     }
 
     fn run_scp(&self, source: &str, destination: &str) -> anyhow::Result<String> {
         let args = vec![
-            "-o".to_string(), "StrictHostKeyChecking=no".to_string(),
-            "-o".to_string(), "ConnectTimeout=5".to_string(),
+            "-o".to_string(),
+            "StrictHostKeyChecking=no".to_string(),
+            "-o".to_string(),
+            "ConnectTimeout=5".to_string(),
         ];
 
         // For download: phone:path local:path
@@ -172,12 +182,15 @@ impl PhoneServer {
             Ok(output) => serde_json::to_string(&json!({
                 "devices": output.trim().lines().collect::<Vec<_>>(),
                 "count": output.trim().lines().count()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
 
-    #[tool(description = "Share a file or URL to a KDE Connect device. Path is absolute path on this machine.")]
+    #[tool(
+        description = "Share a file or URL to a KDE Connect device. Path is absolute path on this machine."
+    )]
     fn share_file(&self, params: Parameters<ShareRequest>) -> String {
         let req = params.0;
         match self.kdeconnect_cmd(&["-i", &req.device, "-t", "share", "--path", &req.path]) {
@@ -194,7 +207,8 @@ impl PhoneServer {
                 "status": "mounted",
                 "device": req.device,
                 "mount_point": output.trim()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
@@ -206,7 +220,8 @@ impl PhoneServer {
             Ok(output) => serde_json::to_string(&json!({
                 "device": req.device,
                 "mount_point": output.trim()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
@@ -219,12 +234,14 @@ impl PhoneServer {
                 "device": req.device,
                 "reachable": true,
                 "response": output.trim()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => serde_json::to_string(&json!({
                 "device": req.device,
                 "reachable": false,
                 "error": e.to_string()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
         }
     }
 
@@ -239,31 +256,39 @@ impl PhoneServer {
 
     // ─── SSH Tools ────────────────────────────────────────────────────────
 
-    #[tool(description = "List files in a directory on the phone. Path is relative to phone home (~).")]
+    #[tool(
+        description = "List files in a directory on the phone. Path is relative to phone home (~)."
+    )]
     fn list_files(&self, params: Parameters<ListRequest>) -> String {
         let req = params.0;
         match self.run_ssh(&format!("ls -la {}", req.path)) {
             Ok(output) => serde_json::to_string(&json!({
                 "path": req.path,
                 "files": output.trim().lines().collect::<Vec<_>>()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
 
-    #[tool(description = "Read a file from the phone. Path is relative to phone home (~). Returns file content as text.")]
+    #[tool(
+        description = "Read a file from the phone. Path is relative to phone home (~). Returns file content as text."
+    )]
     fn phone_read_file(&self, params: Parameters<FileRequest>) -> String {
         let req = params.0;
         match self.run_ssh(&format!("cat {}", req.path)) {
             Ok(output) => serde_json::to_string(&json!({
                 "path": req.path,
                 "content": output
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
 
-    #[tool(description = "Write content to a file on the phone. Path is relative to phone home (~).")]
+    #[tool(
+        description = "Write content to a file on the phone. Path is relative to phone home (~)."
+    )]
     fn phone_write_file(&self, params: Parameters<WriteRequest>) -> String {
         let req = params.0;
         // Use base64 to avoid escaping issues
@@ -277,12 +302,15 @@ impl PhoneServer {
                 "status": "success",
                 "path": req.path,
                 "bytes_written": req.content.len()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
 
-    #[tool(description = "Download a file from the phone to this machine. Source is on phone (~ relative), destination is local absolute path.")]
+    #[tool(
+        description = "Download a file from the phone to this machine. Source is on phone (~ relative), destination is local absolute path."
+    )]
     fn download_file(&self, params: Parameters<TransferRequest>) -> String {
         let req = params.0;
         match self.run_scp(&req.source, &req.destination) {
@@ -290,12 +318,15 @@ impl PhoneServer {
                 "status": "success",
                 "from": req.source,
                 "to": req.destination
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
 
-    #[tool(description = "Upload a file from this machine to the phone. Source is local absolute path, destination is on phone (~ relative).")]
+    #[tool(
+        description = "Upload a file from this machine to the phone. Source is local absolute path, destination is on phone (~ relative)."
+    )]
     fn upload_file(&self, params: Parameters<TransferRequest>) -> String {
         let req = params.0;
         match self.run_scp(&req.source, &req.destination) {
@@ -303,7 +334,8 @@ impl PhoneServer {
                 "status": "success",
                 "from": req.source,
                 "to": req.destination
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
@@ -315,7 +347,8 @@ impl PhoneServer {
             Ok(output) => serde_json::to_string(&json!({
                 "output": output,
                 "exit_code": 0
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => format!("Error: {}", e),
         }
     }
@@ -325,11 +358,13 @@ impl PhoneServer {
         match self.run_ssh("echo pong") {
             Ok(_) => serde_json::to_string(&json!({
                 "reachable": true
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
             Err(e) => serde_json::to_string(&json!({
                 "reachable": false,
                 "error": e.to_string()
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
         }
     }
 }

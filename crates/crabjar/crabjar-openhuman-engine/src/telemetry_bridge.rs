@@ -6,8 +6,8 @@
 //! - Tool calls → tool execution events
 //! - Token usage → cost tracking attributes
 
-use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use tracing::{debug, info, instrument, warn};
 use uuid::Uuid;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 pub struct TelemetryBridge {
     /// Sink identifier for routing events.
     pub sink_id: String,
-    
+
     /// Active turns tracking (for duration calculation).
     active_turns: Arc<Mutex<HashMap<Uuid, std::time::Instant>>>,
 }
@@ -43,7 +43,7 @@ impl TelemetryBridge {
             event = "openhuman.turn.start",
             "Turn started"
         );
-        
+
         let mut turns = self.active_turns.lock().unwrap();
         turns.insert(*turn_id, std::time::Instant::now());
     }
@@ -79,7 +79,7 @@ impl TelemetryBridge {
     ) {
         let mut turns = self.active_turns.lock().unwrap();
         turns.remove(turn_id);
-        
+
         info!(
             sink_id = %self.sink_id,
             turn_id = %turn_id,

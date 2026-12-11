@@ -480,7 +480,10 @@ impl IdleSession {
         );
 
         let plan_draft = PlanDraft::new(goal);
-        Ok(PlanningSession { core, plan: plan_draft })
+        Ok(PlanningSession {
+            core,
+            plan: plan_draft,
+        })
     }
 }
 
@@ -570,11 +573,7 @@ impl ExecutingSession {
     pub fn fail(mut self, error: AgentError) -> ErrorSession {
         let results = std::mem::take(&mut self.completed_results);
         let mut core = self.core;
-        core.record_transition(
-            "Executing",
-            "Error",
-            format!("execution failed: {}", error),
-        );
+        core.record_transition("Executing", "Error", format!("execution failed: {}", error));
 
         let recovery_options = RecoveryOption::from_error(&error, &results);
 
@@ -609,12 +608,10 @@ impl VerifyingSession {
 
     /// Verification failed — re-plan with feedback.
     pub fn reject(self, reason: RejectionReason) -> PlanningSession {
-        let VerifyingSession { mut core, results, .. } = self;
-        core.record_transition(
-            "Verifying",
-            "Planning",
-            format!("rejected: {}", reason),
-        );
+        let VerifyingSession {
+            mut core, results, ..
+        } = self;
+        core.record_transition("Verifying", "Planning", format!("rejected: {}", reason));
 
         PlanningSession {
             core,
@@ -633,12 +630,16 @@ pub struct DoneSession {
 impl DoneSession {
     /// Exports the complete transition history to the memory system.
     pub fn export_to_memory(self) -> MemoryExport {
-        let duration = self
-            .core
-            .history
-            .first()
-            .zip(self.core.history.last())
-            .map(|(first, last)| (last.timestamp - first.timestamp).to_std().unwrap_or_default());
+        let duration =
+            self.core
+                .history
+                .first()
+                .zip(self.core.history.last())
+                .map(|(first, last)| {
+                    (last.timestamp - first.timestamp)
+                        .to_std()
+                        .unwrap_or_default()
+                });
 
         MemoryExport {
             session_id: self.core.session_id,
@@ -661,12 +662,10 @@ pub struct ErrorSession {
 impl ErrorSession {
     /// Recovers by re-planning from error context.
     pub fn recover(self) -> PlanningSession {
-        let ErrorSession { mut core, error, .. } = self;
-        core.record_transition(
-            "Error",
-            "Planning",
-            format!("recovering from: {}", error),
-        );
+        let ErrorSession {
+            mut core, error, ..
+        } = self;
+        core.record_transition("Error", "Planning", format!("recovering from: {}", error));
 
         PlanningSession {
             core,

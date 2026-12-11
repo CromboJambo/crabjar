@@ -8,21 +8,21 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rmcp::{
+    ErrorData, RoleServer,
     handler::server::ServerHandler,
     model::{
         CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, InitializeResult,
         ListToolsResult, ServerCapabilities, Tool as McpTool,
     },
-    service::{serve_server, RequestContext},
+    service::{RequestContext, serve_server},
     transport::stdio,
-    ErrorData, RoleServer,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::typestate::{
-    ActionSpec, AgentContext, DoneSession, ExecutionResult, FinalOutcome, Goal, IdleSession, PlanStep,
-    RejectionReason,
+    ActionSpec, AgentContext, DoneSession, ExecutionResult, FinalOutcome, Goal, IdleSession,
+    PlanStep, RejectionReason,
 };
 
 /// Runtime session state shared across MCP tool invocations.
@@ -57,7 +57,10 @@ struct ResultSnapshot {
 /// Returns the path where session snapshots are stored.
 fn dirs_cache() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = PathBuf::from(home).join(".cache").join("crabjar").join("orchestrator");
+    let dir = PathBuf::from(home)
+        .join(".cache")
+        .join("crabjar")
+        .join("orchestrator");
     if !dir.exists() {
         let _ = fs::create_dir_all(&dir);
     }
@@ -143,7 +146,11 @@ impl SessionState {
                     .iter()
                     .enumerate()
                     .map(|(i, s)| {
-                        let status = if i < completed { "completed" } else { "pending" };
+                        let status = if i < completed {
+                            "completed"
+                        } else {
+                            "pending"
+                        };
                         json!({ "description": s.description, "status": status })
                     })
                     .collect()
@@ -183,7 +190,11 @@ impl Default for OrchestratorMcpServer {
 
 /// Convert a JSON Value (expected to be an object) into Arc<JsonObject> for tool schemas.
 fn schema(v: Value) -> Arc<Map<String, Value>> {
-    Arc::new(v.as_object().expect("tool schema must be a JSON object").clone())
+    Arc::new(
+        v.as_object()
+            .expect("tool schema must be a JSON object")
+            .clone(),
+    )
 }
 
 fn text_response(text: impl Into<String>) -> CallToolResponse {
@@ -208,30 +219,52 @@ impl OrchestratorMcpServer {
             SessionState::Planning(p) => SessionSnapshot {
                 state: "planning".into(),
                 goal: p.core.goal.as_ref().map(|g| g.summary.clone()),
-                steps: p.plan.steps().iter().map(|s| StepSnapshot { description: s.description.clone() }).collect(),
+                steps: p
+                    .plan
+                    .steps()
+                    .iter()
+                    .map(|s| StepSnapshot {
+                        description: s.description.clone(),
+                    })
+                    .collect(),
                 completed_results: vec![],
                 summary: None,
             },
             SessionState::Executing(e) => SessionSnapshot {
                 state: "executing".into(),
                 goal: Some(e.committed_plan.goal.summary.clone()),
-                steps: e.committed_plan.steps.iter().map(|s| StepSnapshot { description: s.description.clone() }).collect(),
-                completed_results: e.completed_results.iter().map(|r| ResultSnapshot {
-                    action_id: r.action_id.to_string(),
-                    success: r.success,
-                    output: r.output.clone(),
-                }).collect(),
+                steps: e
+                    .committed_plan
+                    .steps
+                    .iter()
+                    .map(|s| StepSnapshot {
+                        description: s.description.clone(),
+                    })
+                    .collect(),
+                completed_results: e
+                    .completed_results
+                    .iter()
+                    .map(|r| ResultSnapshot {
+                        action_id: r.action_id.to_string(),
+                        success: r.success,
+                        output: r.output.clone(),
+                    })
+                    .collect(),
                 summary: None,
             },
             SessionState::Verifying(v) => SessionSnapshot {
                 state: "verifying".into(),
                 goal: v.core.goal.as_ref().map(|g| g.summary.clone()),
                 steps: vec![],
-                completed_results: v.results.iter().map(|r| ResultSnapshot {
-                    action_id: r.action_id.to_string(),
-                    success: r.success,
-                    output: r.output.clone(),
-                }).collect(),
+                completed_results: v
+                    .results
+                    .iter()
+                    .map(|r| ResultSnapshot {
+                        action_id: r.action_id.to_string(),
+                        success: r.success,
+                        output: r.output.clone(),
+                    })
+                    .collect(),
                 summary: None,
             },
             SessionState::Done(d) => SessionSnapshot {
@@ -253,16 +286,25 @@ impl OrchestratorMcpServer {
         if !self.snapshot_path.exists() {
             return false;
         }
-        let Ok(content) = fs::read_to_string(&self.snapshot_path) else { return false };
-        let Ok(snapshot): Result<SessionSnapshot, _> = serde_json::from_str(&content) else { return false };
+        let Ok(content) = fs::read_to_string(&self.snapshot_path) else {
+            return false;
+        };
+        let Ok(snapshot): Result<SessionSnapshot, _> = serde_json::from_str(&content) else {
+            return false;
+        };
 
         // Don't restore done sessions — start fresh
         if snapshot.state == "done" || snapshot.state == "idle" {
             return false;
         }
-        let Some(goal_summary) = &snapshot.goal else { return false };
+        let Some(goal_summary) = &snapshot.goal else {
+            return false;
+        };
 
-        let workspace = std::env::current_dir().unwrap_or_else(|_| ".".into()).to_string_lossy().to_string();
+        let workspace = std::env::current_dir()
+            .unwrap_or_else(|_| ".".into())
+            .to_string_lossy()
+            .to_string();
         let context = AgentContext::new(workspace);
         let goal = Goal::new(goal_summary);
 
@@ -275,7 +317,10 @@ impl OrchestratorMcpServer {
                 };
                 if let SessionState::Planning(ref mut p) = state {
                     for step in &snapshot.steps {
-                        p.add_step(PlanStep::new(step.description.clone(), ActionSpec::new("step", json!({}))));
+                        p.add_step(PlanStep::new(
+                            step.description.clone(),
+                            ActionSpec::new("step", json!({})),
+                        ));
                     }
                 }
                 *self.session.lock().unwrap() = Some(state);
@@ -288,7 +333,10 @@ impl OrchestratorMcpServer {
                     Err(_) => return false,
                 };
                 for step in &snapshot.steps {
-                    planning.add_step(PlanStep::new(step.description.clone(), ActionSpec::new("step", json!({}))));
+                    planning.add_step(PlanStep::new(
+                        step.description.clone(),
+                        ActionSpec::new("step", json!({})),
+                    ));
                 }
                 planning.mark_plan_complete();
                 let mut executing = match planning.commit_plan() {
@@ -312,8 +360,6 @@ impl OrchestratorMcpServer {
         }
     }
 }
-
-
 
 impl ServerHandler for OrchestratorMcpServer {
     fn get_info(&self) -> InitializeResult {
@@ -451,7 +497,10 @@ impl OrchestratorMcpServer {
         Ok(ListToolsResult::with_all_items(tools))
     }
 
-    fn handle_init_session(&self, args: &Option<Map<String, Value>>) -> Result<CallToolResponse, ErrorData> {
+    fn handle_init_session(
+        &self,
+        args: &Option<Map<String, Value>>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let goal_str = args
             .as_ref()
             .and_then(|a| a.get("goal"))
@@ -460,7 +509,11 @@ impl OrchestratorMcpServer {
 
         let goal = Goal::new(goal_str.to_string());
 
-        let context = AgentContext::new(std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| ".".to_string()));
+        let context = AgentContext::new(
+            std::env::current_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| ".".to_string()),
+        );
         let idle = IdleSession::new(context);
         match idle.plan(goal) {
             Ok(planning) => {
@@ -475,7 +528,10 @@ impl OrchestratorMcpServer {
         }
     }
 
-    fn handle_add_plan_step(&self, args: &Option<Map<String, Value>>) -> Result<CallToolResponse, ErrorData> {
+    fn handle_add_plan_step(
+        &self,
+        args: &Option<Map<String, Value>>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let desc = args
             .as_ref()
             .and_then(|a| a.get("description"))
@@ -539,7 +595,10 @@ impl OrchestratorMcpServer {
         }
     }
 
-    fn handle_execute_action(&self, args: &Option<Map<String, Value>>) -> Result<CallToolResponse, ErrorData> {
+    fn handle_execute_action(
+        &self,
+        args: &Option<Map<String, Value>>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let success = args
             .as_ref()
             .and_then(|a| a.get("success"))
@@ -578,9 +637,7 @@ impl OrchestratorMcpServer {
                 self.save_snapshot();
                 Ok(text_response(format!(
                     "Action {} recorded. {} of {} steps completed.",
-                    action_id,
-                    completed,
-                    total
+                    action_id, completed, total
                 )))
             }
             Some(other) => {
@@ -621,7 +678,10 @@ impl OrchestratorMcpServer {
         }
     }
 
-    fn handle_verify_accept(&self, args: &Option<Map<String, Value>>) -> Result<CallToolResponse, ErrorData> {
+    fn handle_verify_accept(
+        &self,
+        args: &Option<Map<String, Value>>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let summary = args
             .as_ref()
             .and_then(|a| a.get("summary"))
@@ -653,7 +713,10 @@ impl OrchestratorMcpServer {
         }
     }
 
-    fn handle_verify_reject(&self, args: &Option<Map<String, Value>>) -> Result<CallToolResponse, ErrorData> {
+    fn handle_verify_reject(
+        &self,
+        args: &Option<Map<String, Value>>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let reason = args
             .as_ref()
             .and_then(|a| a.get("reason"))

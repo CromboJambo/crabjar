@@ -25,8 +25,12 @@ pub struct ReadFileRequest {
     pub limit: usize,
 }
 
-fn default_offset() -> usize { 1 }
-fn default_limit() -> usize { 2000 }
+fn default_offset() -> usize {
+    1
+}
+fn default_limit() -> usize {
+    2000
+}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct WriteFileRequest {
@@ -66,9 +70,15 @@ pub struct SearchFilesRequest {
     pub limit: usize,
 }
 
-fn default_search_target() -> String { "content".to_string() }
-fn default_search_path() -> String { ".".to_string() }
-fn default_search_limit() -> usize { 50 }
+fn default_search_target() -> String {
+    "content".to_string()
+}
+fn default_search_path() -> String {
+    ".".to_string()
+}
+fn default_search_limit() -> usize {
+    50
+}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct TerminalRequest {
@@ -84,7 +94,9 @@ pub struct TerminalRequest {
     pub workdir: Option<String>,
 }
 
-fn default_timeout() -> u64 { 180 }
+fn default_timeout() -> u64 {
+    180
+}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct WebSearchRequest {
@@ -95,7 +107,9 @@ pub struct WebSearchRequest {
     pub limit: usize,
 }
 
-fn default_web_limit() -> usize { 5 }
+fn default_web_limit() -> usize {
+    5
+}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct EmptyRequest {}
@@ -117,7 +131,9 @@ fn expand_path(p: &str) -> PathBuf {
 
 #[tool_router(server_handler)]
 impl CoreToolsServer {
-    #[tool(description = "Read a text file with line numbers and pagination. Output format: 'LINE_NUM|CONTENT'. Use offset and limit for large files.")]
+    #[tool(
+        description = "Read a text file with line numbers and pagination. Output format: 'LINE_NUM|CONTENT'. Use offset and limit for large files."
+    )]
     fn read_file(&self, params: Parameters<ReadFileRequest>) -> String {
         let req = params.0;
         let path = expand_path(&req.path);
@@ -154,7 +170,9 @@ impl CoreToolsServer {
         }
     }
 
-    #[tool(description = "Write content to a file, completely replacing existing content. Creates parent directories automatically.")]
+    #[tool(
+        description = "Write content to a file, completely replacing existing content. Creates parent directories automatically."
+    )]
     fn write_file(&self, params: Parameters<WriteFileRequest>) -> String {
         let req = params.0;
         let path = expand_path(&req.path);
@@ -172,12 +190,15 @@ impl CoreToolsServer {
                 "status": "success",
                 "path": path.display().to_string(),
                 "bytes_written": req.content.len()
-            })).unwrap_or_else(|e| format!("Error: {}", e)),
+            }))
+            .unwrap_or_else(|e| format!("Error: {}", e)),
             Err(e) => format!("Error writing file: {}", e),
         }
     }
 
-    #[tool(description = "Targeted find-and-replace edits in files. Uses fuzzy matching (exact, whitespace-normalized, trimmed, case-insensitive). Returns a unified diff.")]
+    #[tool(
+        description = "Targeted find-and-replace edits in files. Uses fuzzy matching (exact, whitespace-normalized, trimmed, case-insensitive). Returns a unified diff."
+    )]
     fn patch(&self, params: Parameters<PatchRequest>) -> String {
         let req = params.0;
         let path = expand_path(&req.path);
@@ -203,7 +224,8 @@ impl CoreToolsServer {
                     "status": "success",
                     "replacements": count,
                     "path": path.display().to_string()
-                })).unwrap_or_else(|e| format!("Error: {}", e)),
+                }))
+                .unwrap_or_else(|e| format!("Error: {}", e)),
                 Err(e) => format!("Error writing file: {}", e),
             }
         } else {
@@ -216,13 +238,16 @@ impl CoreToolsServer {
                     "status": "success",
                     "replacements": 1,
                     "path": path.display().to_string()
-                })).unwrap_or_else(|e| format!("Error: {}", e)),
+                }))
+                .unwrap_or_else(|e| format!("Error: {}", e)),
                 Err(e) => format!("Error writing file: {}", e),
             }
         }
     }
 
-    #[tool(description = "Search file contents or find files by name. Ripgrep-backed. target='content' searches inside files, target='files' finds files by name pattern.")]
+    #[tool(
+        description = "Search file contents or find files by name. Ripgrep-backed. target='content' searches inside files, target='files' finds files by name pattern."
+    )]
     async fn search_files(&self, params: Parameters<SearchFilesRequest>) -> String {
         let req = params.0;
         let search_path = expand_path(&req.path);
@@ -237,7 +262,13 @@ impl CoreToolsServer {
             .arg("--no-heading")
             .arg("--color=never")
             .arg(format!("--max-count={}", req.limit))
-            .env("PATH", format!("/home/crombo/.cargo/bin:{}", std::env::var("PATH").unwrap_or_default()))
+            .env(
+                "PATH",
+                format!(
+                    "/home/crombo/.cargo/bin:{}",
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -267,13 +298,16 @@ impl CoreToolsServer {
                     "path": search_path.display().to_string(),
                     "pattern": req.pattern,
                     "target": req.target
-                })).unwrap_or_else(|e| format!("Error: {}", e))
+                }))
+                .unwrap_or_else(|e| format!("Error: {}", e))
             }
             Err(e) => format!("Error running search: {}", e),
         }
     }
 
-    #[tool(description = "Run shell commands with structured output and timeout control. Returns JSON with output, exit_code, and metadata.")]
+    #[tool(
+        description = "Run shell commands with structured output and timeout control. Returns JSON with output, exit_code, and metadata."
+    )]
     async fn terminal(&self, params: Parameters<TerminalRequest>) -> String {
         let req = params.0;
         let timeout_s = req.timeout.min(600);
@@ -282,12 +316,20 @@ impl CoreToolsServer {
             return serde_json::to_string(&json!({
                 "status": "error",
                 "error": "Background execution not yet supported in core-mcp"
-            })).unwrap_or_default();
+            }))
+            .unwrap_or_default();
         }
 
         let mut cmd = tokio::process::Command::new("bash");
-        cmd.arg("-c").arg(&req.command)
-            .env("PATH", format!("/home/crombo/.cargo/bin:{}", std::env::var("PATH").unwrap_or_default()))
+        cmd.arg("-c")
+            .arg(&req.command)
+            .env(
+                "PATH",
+                format!(
+                    "/home/crombo/.cargo/bin:{}",
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -303,24 +345,30 @@ impl CoreToolsServer {
         match tokio::time::timeout(
             std::time::Duration::from_secs(timeout_s),
             child.wait_with_output(),
-        ).await {
+        )
+        .await
+        {
             Ok(Ok(output)) => serde_json::to_string(&json!({
                 "output": String::from_utf8_lossy(&output.stdout),
                 "stderr": String::from_utf8_lossy(&output.stderr),
                 "exit_code": output.status.code().unwrap_or(-1),
                 "command": req.command
-            })).unwrap_or_else(|e| format!("Error: {}", e)),
+            }))
+            .unwrap_or_else(|e| format!("Error: {}", e)),
             Ok(Err(e)) => format!("Error running command: {}", e),
             Err(_) => serde_json::to_string(&json!({
                 "output": "",
                 "stderr": format!("Command timed out after {}s", timeout_s),
                 "exit_code": -1,
                 "timed_out": true
-            })).unwrap_or_default(),
+            }))
+            .unwrap_or_default(),
         }
     }
 
-    #[tool(description = "Search the web. Returns titles, URLs, and snippets. Supports operators like site:, filetype:, intitle:, -term, and \"exact phrase\".")]
+    #[tool(
+        description = "Search the web. Returns titles, URLs, and snippets. Supports operators like site:, filetype:, intitle:, -term, and \"exact phrase\"."
+    )]
     async fn web_search(&self, params: Parameters<WebSearchRequest>) -> String {
         let req = params.0;
 
@@ -339,7 +387,8 @@ impl CoreToolsServer {
                     "results": results,
                     "query": req.query,
                     "count": results.len()
-                })).unwrap_or_else(|e| format!("Error: {}", e))
+                }))
+                .unwrap_or_else(|e| format!("Error: {}", e))
             }
             Err(e) => format!("Error: web search failed: {}", e),
         }
@@ -353,13 +402,19 @@ fn parse_ddg_results(html: &str, limit: usize) -> Vec<Value> {
 
     for _ in 0..limit {
         // Find next result block
-        let Some(start) = remaining.find("result__a") else { break };
+        let Some(start) = remaining.find("result__a") else {
+            break;
+        };
         let after_start = &remaining[start..];
-        
+
         // Extract URL (href attribute)
-        let Some(href_start) = after_start.find("href=\"") else { break };
+        let Some(href_start) = after_start.find("href=\"") else {
+            break;
+        };
         let href_rest = &after_start[href_start + 6..];
-        let Some(href_end) = href_rest.find('"') else { break };
+        let Some(href_end) = href_rest.find('"') else {
+            break;
+        };
         let url = &href_rest[..href_end];
 
         // Skip DuckDuckGo redirect URLs
@@ -368,9 +423,13 @@ fn parse_ddg_results(html: &str, limit: usize) -> Vec<Value> {
         }
 
         // Extract title (text after result__a tag)
-        let Some(title_start) = after_start.find('>') else { break };
+        let Some(title_start) = after_start.find('>') else {
+            break;
+        };
         let title_rest = &after_start[title_start + 1..];
-        let Some(title_end) = title_rest.find('<') else { break };
+        let Some(title_end) = title_rest.find('<') else {
+            break;
+        };
         let title = title_rest[..title_end].trim().to_string();
 
         // Find snippet in the following text
@@ -381,9 +440,15 @@ fn parse_ddg_results(html: &str, limit: usize) -> Vec<Value> {
                 let s3 = &snip_rest[s2 + 1..];
                 if let Some(s4) = s3.find('<') {
                     s3[..s4].trim().to_string()
-                } else { String::new() }
-            } else { String::new() }
-        } else { String::new() };
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
 
         results.push(json!({
             "title": title,

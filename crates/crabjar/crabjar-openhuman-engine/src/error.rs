@@ -8,7 +8,9 @@ pub enum EngineError {
     #[error("OpenHuman runtime error: {0}")]
     Runtime(String),
 
-    #[error("Guard layer rejected action: {reason} (trust_level={trust_level}, required={required})")]
+    #[error(
+        "Guard layer rejected action: {reason} (trust_level={trust_level}, required={required})"
+    )]
     GuardRejected {
         reason: String,
         trust_level: u8,

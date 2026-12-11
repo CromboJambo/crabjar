@@ -43,8 +43,9 @@ pub(crate) fn truncate(s: &str, max_len: usize) -> String {
 /// Expand leading ~ to the user's home directory.
 pub(crate) fn expand_path(path_str: &str) -> PathBuf {
     if let Some(rest) = path_str.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir() {
-            return home.join(rest);
-        }
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
     PathBuf::from(path_str)
 }

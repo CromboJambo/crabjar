@@ -1,15 +1,16 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tungstenite::Message as WsMessage;
 
-type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 type WsSink = futures_util::stream::SplitSink<WsStream, WsMessage>;
 type WsReader = futures_util::stream::SplitStream<WsStream>;
 
@@ -58,7 +59,8 @@ impl CdpClient {
             "method": "Target.createTarget",
             "params": { "url": initial_url }
         });
-        sink.send(WsMessage::Text(message.to_string().into())).await?;
+        sink.send(WsMessage::Text(message.to_string().into()))
+            .await?;
 
         // Read from the stream until we get attachedToTarget
         let session_id = {
@@ -105,11 +107,7 @@ impl CdpClient {
         tracing::debug!(session_id, "created page target");
 
         // Spawn the background reader task with the read half and shared pending map
-        let reader_handle = Self::spawn_reader_task(
-            reader,
-            Arc::clone(&pending),
-            event_tx.clone(),
-        );
+        let reader_handle = Self::spawn_reader_task(reader, Arc::clone(&pending), event_tx.clone());
 
         let client = Self {
             sink: tokio::sync::Mutex::new(sink),
@@ -139,20 +137,21 @@ impl CdpClient {
 
         {
             let mut sink = self.sink.lock().await;
-            sink.send(WsMessage::Text(message.to_string().into())).await?;
+            sink.send(WsMessage::Text(message.to_string().into()))
+                .await?;
         }
 
         // Wait for response with timeout
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            rx,
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("CDP command '{}' timed out", method))?;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(30), rx)
+            .await
+            .map_err(|_| anyhow::anyhow!("CDP command '{}' timed out", method))?;
 
         match result {
             Ok(inner) => inner,
-            Err(_) => Err(anyhow::anyhow!("CDP response channel closed for '{}'", method)),
+            Err(_) => Err(anyhow::anyhow!(
+                "CDP response channel closed for '{}'",
+                method
+            )),
         }
     }
 
@@ -171,9 +170,11 @@ impl CdpClient {
                             if let Some(id) = value.get("id").and_then(|v| v.as_u64()) {
                                 if let Some(tx) = pending.lock().await.remove(&id) {
                                     if let Some(error) = value.get("error") {
-                                        let _ = tx.send(Err(anyhow::anyhow!("CDP error: {}", error)));
+                                        let _ =
+                                            tx.send(Err(anyhow::anyhow!("CDP error: {}", error)));
                                     } else {
-                                        let result = value.get("result").cloned().unwrap_or(Value::Null);
+                                        let result =
+                                            value.get("result").cloned().unwrap_or(Value::Null);
                                         let _ = tx.send(Ok(result));
                                     }
                                 }
@@ -182,7 +183,10 @@ impl CdpClient {
                             if let Some(method) = value.get("method").and_then(|m| m.as_str()) {
                                 let params = value.get("params").cloned().unwrap_or(Value::Null);
                                 if !method.starts_with("Target.") && !method.starts_with("Log.") {
-                                    let _ = event_tx.send(CdpEvent { method: method.to_string(), params });
+                                    let _ = event_tx.send(CdpEvent {
+                                        method: method.to_string(),
+                                        params,
+                                    });
                                 }
                             }
                         }

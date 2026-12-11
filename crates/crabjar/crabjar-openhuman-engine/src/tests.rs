@@ -1,8 +1,8 @@
 //! Tests for the OpenHuman engine integration.
 
+use crate::OpenHumanEngine;
 use crate::config::{EngineConfig, ProviderConfig};
 use crate::engine::TurnInput;
-use crate::OpenHumanEngine;
 
 #[tokio::test]
 async fn test_engine_config_defaults() {
@@ -18,12 +18,12 @@ async fn test_provider_config_from_env() {
         std::env::set_var("INFERENCE_ENDPOINT", "http://test:1234/v1");
         std::env::set_var("INFERENCE_MODEL", "test-model");
     }
-    
+
     let provider = ProviderConfig::from_env();
     assert_eq!(provider.endpoint, "http://test:1234/v1");
     assert_eq!(provider.model, "test-model");
     assert_eq!(provider.kind, "openai-compatible");
-    
+
     unsafe {
         std::env::remove_var("INFERENCE_ENDPOINT");
         std::env::remove_var("INFERENCE_MODEL");
@@ -32,9 +32,8 @@ async fn test_provider_config_from_env() {
 
 #[tokio::test]
 async fn test_turn_input_builder() {
-    let input = TurnInput::new("test objective")
-        .with_context("some context");
-    
+    let input = TurnInput::new("test objective").with_context("some context");
+
     assert_eq!(input.objective, "test objective");
     assert_eq!(input.context.as_deref(), Some("some context"));
     assert!(input.turn_id.is_some());
@@ -60,7 +59,7 @@ async fn test_engine_new_fails_without_workspace() {
         workspace: "/nonexistent/path/that/does/not/exist".into(),
         ..EngineConfig::default()
     };
-    
+
     let result = OpenHumanEngine::new(config).await;
     assert!(result.is_err());
     match result.unwrap_err() {

@@ -61,7 +61,8 @@ impl BrowserSession {
         };
 
         // Connect via browser-level WebSocket and create a page target
-        let (cdp_client, _event_rx, reader_handle) = CdpClient::connect_browser(&ws_url, "about:blank").await?;
+        let (cdp_client, _event_rx, reader_handle) =
+            CdpClient::connect_browser(&ws_url, "about:blank").await?;
 
         // Get the session ID as our page identifier
         let page_id = format!("session-{}", port);
@@ -80,13 +81,16 @@ impl BrowserSession {
     /// Navigate to a URL.
     pub async fn navigate(&self, url: &str) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         // Enable Page domain to receive lifecycle events
         let _ = cdp.send("Page.enable", serde_json::json!({})).await;
 
         // Navigate
-        cdp.send("Page.navigate", serde_json::json!({ "url": url })).await?;
+        cdp.send("Page.navigate", serde_json::json!({ "url": url }))
+            .await?;
 
         // Wait for load event (poll with timeout)
         drop(cdp_guard);
@@ -94,7 +98,10 @@ impl BrowserSession {
 
         // Get title and final URL
         let title = self.eval_string("document.title").await.unwrap_or_default();
-        let final_url = self.eval_string("window.location.href").await.unwrap_or_else(|| url.to_string());
+        let final_url = self
+            .eval_string("window.location.href")
+            .await
+            .unwrap_or_else(|| url.to_string());
 
         Ok(serde_json::json!({
             "status": "success",
@@ -106,13 +113,18 @@ impl BrowserSession {
     /// Evaluate JavaScript expression and return the result value.
     pub async fn evaluate(&self, expression: &str) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": expression,
-                "returnByValue": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                }),
+            )
             .await?;
 
         let value = result
@@ -130,22 +142,26 @@ impl BrowserSession {
     /// Fill a form field by CSS selector.
     pub async fn fill(&self, selector: &str, value: &str) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         // Use JavaScript to set the value and dispatch events
         let escaped_selector = escape_js_string(selector);
         let escaped_value = escape_js_string(value);
         let js = format!(
             "(() => {{ const el = document.querySelector(\"{}\"); if (!el) return 'Element not found'; el.value = \"{}\"; el.dispatchEvent(new Event('input', {{bubbles: true}})); el.dispatchEvent(new Event('change', {{bubbles: true}})); return 'ok'; }})()",
-            escaped_selector,
-            escaped_value
+            escaped_selector, escaped_value
         );
 
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": js,
-                "returnByValue": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": js,
+                    "returnByValue": true,
+                }),
+            )
             .await?;
 
         let status = result
@@ -165,7 +181,9 @@ impl BrowserSession {
     /// Click an element by CSS selector.
     pub async fn click(&self, selector: &str) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         // Use JavaScript to click the element
         let escaped_selector = escape_js_string(selector);
@@ -175,10 +193,13 @@ impl BrowserSession {
         );
 
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": js,
-                "returnByValue": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": js,
+                    "returnByValue": true,
+                }),
+            )
             .await?;
 
         let status = result
@@ -198,12 +219,17 @@ impl BrowserSession {
     /// Take a screenshot.
     pub async fn screenshot(&self, path: Option<&str>) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         let result = cdp
-            .send("Page.captureScreenshot", serde_json::json!({
-                "format": "png",
-            }))
+            .send(
+                "Page.captureScreenshot",
+                serde_json::json!({
+                    "format": "png",
+                }),
+            )
             .await?;
 
         let data = result
@@ -224,13 +250,18 @@ impl BrowserSession {
     /// Get page HTML content.
     pub async fn content(&self) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": "document.documentElement.outerHTML",
-                "returnByValue": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": "document.documentElement.outerHTML",
+                    "returnByValue": true,
+                }),
+            )
             .await?;
 
         let html = result
@@ -246,7 +277,9 @@ impl BrowserSession {
     /// Get text content of page or element.
     pub async fn text_content(&self, selector: Option<&str>) -> Result<serde_json::Value> {
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         let expression = match selector {
             Some(s) => format!(
@@ -257,10 +290,13 @@ impl BrowserSession {
         };
 
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": expression,
-                "returnByValue": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                }),
+            )
             .await?;
 
         let text = result
@@ -300,14 +336,19 @@ impl BrowserSession {
         let js_code = translate_python_to_js(code);
 
         let cdp_guard = self.cdp.lock().await;
-        let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+        let cdp = cdp_guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("Browser not started"))?;
 
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": js_code,
-                "returnByValue": true,
-                "awaitPromise": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": js_code,
+                    "returnByValue": true,
+                    "awaitPromise": true,
+                }),
+            )
             .await?;
 
         let value = result
@@ -332,13 +373,18 @@ impl BrowserSession {
             }
 
             let cdp_guard = self.cdp.lock().await;
-            let cdp = cdp_guard.as_ref().ok_or_else(|| anyhow!("Browser not started"))?;
+            let cdp = cdp_guard
+                .as_ref()
+                .ok_or_else(|| anyhow!("Browser not started"))?;
 
             let result = cdp
-                .send("Runtime.evaluate", serde_json::json!({
-                    "expression": "document.readyState",
-                    "returnByValue": true,
-                }))
+                .send(
+                    "Runtime.evaluate",
+                    serde_json::json!({
+                        "expression": "document.readyState",
+                        "returnByValue": true,
+                    }),
+                )
                 .await;
 
             drop(cdp_guard);
@@ -363,10 +409,13 @@ impl BrowserSession {
         let cdp_guard = self.cdp.lock().await;
         let cdp = cdp_guard.as_ref()?;
         let result = cdp
-            .send("Runtime.evaluate", serde_json::json!({
-                "expression": expression,
-                "returnByValue": true,
-            }))
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                }),
+            )
             .await
             .ok()?;
         drop(cdp_guard);
@@ -393,7 +442,10 @@ pub async fn execute_code(code: &str) -> Result<serde_json::Value> {
 
 /// Translate simple Python/Playwright code to JavaScript for CDP evaluation.
 fn translate_python_to_js(code: &str) -> String {
-    if code.contains("from playwright") || code.contains("await page.") || code.contains("async_playwright") {
+    if code.contains("from playwright")
+        || code.contains("await page.")
+        || code.contains("async_playwright")
+    {
         return translate_playwright_python(code);
     }
     code.to_string()
@@ -404,7 +456,10 @@ fn translate_playwright_python(code: &str) -> String {
     let mut js = code.to_string();
 
     // Remove Python-specific imports and setup
-    js = js.replace("from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout", "");
+    js = js.replace(
+        "from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout",
+        "",
+    );
     js = js.replace("import asyncio", "");
     js = js.replace("import json", "");
     js = js.replace("import base64", "");

@@ -35,10 +35,11 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
 
     // Create parent directories if they don't exist
     if let Some(parent) = path.parent()
-        && !parent.exists() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Error creating parent directories: {}", e))?;
-        }
+        && !parent.exists()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Error creating parent directories: {}", e))?;
+    }
 
     // Write the file (overwrite)
     fs::write(&path, &content)
@@ -59,9 +60,10 @@ pub async fn handle(args: &[String]) -> Result<String, String> {
 /// Expand leading ~ to the user's home directory.
 fn expand_path(path_str: &str) -> PathBuf {
     if let Some(rest) = path_str.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir() {
-            return home.join(rest);
-        }
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
     PathBuf::from(path_str)
 }
 

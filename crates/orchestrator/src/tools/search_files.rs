@@ -167,9 +167,10 @@ async fn search_files_by_name(
 /// Expand leading ~ to the user's home directory.
 fn expand_path(path_str: &str) -> PathBuf {
     if let Some(rest) = path_str.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir() {
-            return home.join(rest);
-        }
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
     PathBuf::from(path_str)
 }
 

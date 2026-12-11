@@ -1,6 +1,8 @@
 use anyhow::Result;
 use clap::Parser;
-use crabjar_openhuman_engine::{AgentEngine, EngineConfig, OpenHumanEngine, ProviderConfig, TurnInput};
+use crabjar_openhuman_engine::{
+    AgentEngine, EngineConfig, OpenHumanEngine, ProviderConfig, TurnInput,
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "engine-test", about = "Test the OpenHuman engine integration")]
@@ -70,14 +72,18 @@ async fn main() -> Result<()> {
     println!();
 
     // Run a turn
-    let input = TurnInput::new(&args.objective).with_context("This is an integration test from CrabJar.");
-    
+    let input =
+        TurnInput::new(&args.objective).with_context("This is an integration test from CrabJar.");
+
     match engine.run_turn(input).await {
         Ok(result) => {
             println!("=== SUCCESS ===");
             println!("Turn ID: {}", result.turn_id);
             println!("Duration: {}ms", result.duration_ms);
-            println!("Response (first 500 chars): {}", &result.response[..result.response.len().min(500)]);
+            println!(
+                "Response (first 500 chars): {}",
+                &result.response[..result.response.len().min(500)]
+            );
         }
         Err(e) => {
             eprintln!("=== ERROR ===");

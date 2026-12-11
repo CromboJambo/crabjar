@@ -55,13 +55,13 @@ impl TrustLevel {
 pub struct GuardPolicy {
     /// Tools that are always allowed regardless of trust level.
     pub always_allowed: Vec<String>,
-    
+
     /// Tools that require Trusted level or higher.
     pub requires_trusted: Vec<String>,
-    
+
     /// Tools that require Veteran level or higher.
     pub requires_veteran: Vec<String>,
-    
+
     /// Tools that are never allowed (hard block).
     pub blocked: Vec<String>,
 }
@@ -80,10 +80,7 @@ impl Default for GuardPolicy {
                 "exec_command".into(),
                 "create_file".into(),
             ],
-            requires_veteran: vec![
-                "delete_file".into(),
-                "system_command".into(),
-            ],
+            requires_veteran: vec!["delete_file".into(), "system_command".into()],
             blocked: vec![],
         }
     }
@@ -94,16 +91,16 @@ impl Default for GuardPolicy {
 pub struct GuardSession {
     /// Current trust level.
     pub trust_level: TrustLevel,
-    
+
     /// Number of successful turns at current level.
     pub turns_at_level: u32,
-    
+
     /// Number of turns required to anneal up.
     pub turns_required_to_anneal: u32,
-    
+
     /// Total successful tool calls.
     pub total_tool_calls: u64,
-    
+
     /// Total rejected tool calls.
     pub total_rejections: u64,
 }
@@ -142,10 +139,10 @@ impl GuardSession {
 pub struct GuardBridge {
     /// Scope identifier for this engine instance.
     pub scope: String,
-    
+
     /// Security policy.
     policy: GuardPolicy,
-    
+
     /// Active sessions keyed by thread_id.
     sessions: Arc<RwLock<HashMap<String, GuardSession>>>,
 }
@@ -185,7 +182,9 @@ impl GuardBridge {
 
         // Gate 2: CrabJar guard policy check
         let mut sessions = self.sessions.write().unwrap();
-        let session = sessions.entry(thread_id.to_string()).or_insert_with(GuardSession::new);
+        let session = sessions
+            .entry(thread_id.to_string())
+            .or_insert_with(GuardSession::new);
 
         // Check hard blocks first
         if self.policy.blocked.contains(&tool_name.to_string()) {
@@ -200,9 +199,17 @@ impl GuardBridge {
         // Check trust level requirements
         let required_level = if self.policy.always_allowed.contains(&tool_name.to_string()) {
             TrustLevel::Untrusted
-        } else if self.policy.requires_trusted.contains(&tool_name.to_string()) {
+        } else if self
+            .policy
+            .requires_trusted
+            .contains(&tool_name.to_string())
+        {
             TrustLevel::Trusted
-        } else if self.policy.requires_veteran.contains(&tool_name.to_string()) {
+        } else if self
+            .policy
+            .requires_veteran
+            .contains(&tool_name.to_string())
+        {
             TrustLevel::Veteran
         } else {
             // Default: require Provisional for unknown tools

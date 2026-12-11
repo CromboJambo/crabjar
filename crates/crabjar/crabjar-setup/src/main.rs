@@ -2,15 +2,15 @@ use anyhow::{Context, Result};
 use crossterm::{
     event::{self, Event, KeyCode},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
-    Terminal,
 };
 
 use std::collections::HashMap;
@@ -205,11 +205,8 @@ impl App {
     }
 
     fn generate_config(&mut self) -> Result<()> {
-        let selected: Vec<&DiscoveredTool> = self
-            .discovered
-            .iter()
-            .filter(|t| t.selected)
-            .collect();
+        let selected: Vec<&DiscoveredTool> =
+            self.discovered.iter().filter(|t| t.selected).collect();
 
         if selected.is_empty() {
             self.error = Some("No tools selected.".to_string());
@@ -221,14 +218,8 @@ impl App {
 
         for tool in &selected {
             let mut server_config = serde_yaml::Mapping::new();
-            server_config.insert(
-                "command".into(),
-                format!("{}", tool.path.display()).into(),
-            );
-            server_config.insert(
-                "timeout".into(),
-                tool.def.default_timeout.into(),
-            );
+            server_config.insert("command".into(), format!("{}", tool.path.display()).into());
+            server_config.insert("timeout".into(), tool.def.default_timeout.into());
             if let Some(ct) = tool.def.default_connect_timeout {
                 server_config.insert("connect_timeout".into(), ct.into());
             }
@@ -236,10 +227,7 @@ impl App {
             // Special env for unsloth
             if tool.def.name == "unsloth" {
                 let mut env = serde_yaml::Mapping::new();
-                env.insert(
-                    "UNSLOTH_API_URL".into(),
-                    "http://ftw3:8081".into(),
-                );
+                env.insert("UNSLOTH_API_URL".into(), "http://ftw3:8081".into());
                 server_config.insert("env".into(), env.into());
             }
 
@@ -256,13 +244,9 @@ impl App {
         for tool in &selected {
             let name = tool.def.name;
             if servers.contains_key(name) {
-
                 // Manually format for readability
                 lines.push(format!("  {}:", name));
-                lines.push(format!(
-                    "    command: \"{}\"",
-                    tool.path.display()
-                ));
+                lines.push(format!("    command: \"{}\"", tool.path.display()));
                 lines.push(format!("    timeout: {}", tool.def.default_timeout));
                 if let Some(ct) = tool.def.default_connect_timeout {
                     lines.push(format!("    connect_timeout: {}", ct));
@@ -302,8 +286,8 @@ impl App {
         };
 
         // Parse our generated config and merge
-        let new_config: serde_yaml::Value =
-            serde_yaml::from_str(&self.generated_yaml).context("Failed to parse generated config")?;
+        let new_config: serde_yaml::Value = serde_yaml::from_str(&self.generated_yaml)
+            .context("Failed to parse generated config")?;
 
         if let serde_yaml::Value::Mapping(new_map) = new_config {
             for (key, value) in new_map {
@@ -408,12 +392,10 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) {
             _ => {}
         },
         Step::Preview => match key.code {
-            KeyCode::Enter | KeyCode::Char('y') => {
-                match app.write_config() {
-                    Ok(()) => app.step = Step::Done,
-                    Err(e) => app.error = Some(e.to_string()),
-                }
-            }
+            KeyCode::Enter | KeyCode::Char('y') => match app.write_config() {
+                Ok(()) => app.step = Step::Done,
+                Err(e) => app.error = Some(e.to_string()),
+            },
             KeyCode::Esc | KeyCode::Char('n') => app.step = Step::Selection,
             KeyCode::Char('q') => app.should_quit = true,
             _ => {}
@@ -428,7 +410,14 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) {
 fn ui(f: &mut ratatui::Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Min(10), Constraint::Length(3)].as_ref())
+        .constraints(
+            [
+                Constraint::Length(3),
+                Constraint::Min(10),
+                Constraint::Length(3),
+            ]
+            .as_ref(),
+        )
         .split(f.area());
 
     draw_header(f, chunks[0], app);
@@ -445,8 +434,14 @@ fn draw_header(f: &mut ratatui::Frame, area: Rect, app: &App) {
     };
 
     let title = Line::from(vec![
-        Span::styled(" crabjar-setup ", Style::default().fg(Color::Black).bg(Color::Cyan)),
-        Span::styled(format!("  {}  ", step_label), Style::default().fg(Color::Cyan)),
+        Span::styled(
+            " crabjar-setup ",
+            Style::default().fg(Color::Black).bg(Color::Cyan),
+        ),
+        Span::styled(
+            format!("  {}  ", step_label),
+            Style::default().fg(Color::Cyan),
+        ),
     ]);
 
     f.render_widget(Paragraph::new(title).block(Block::default()), area);
@@ -481,9 +476,7 @@ fn draw_discovery(f: &mut ratatui::Frame, area: Rect, app: &App) {
         for tool in &app.discovered {
             items.push(ListItem::new(format!(
                 "  [{}] {} — {}",
-                "x",
-                tool.def.name,
-                tool.def.description
+                "x", tool.def.name, tool.def.description
             )));
             items.push(ListItem::new(format!(
                 "      binary: {}",
@@ -498,14 +491,15 @@ fn draw_discovery(f: &mut ratatui::Frame, area: Rect, app: &App) {
                 app.not_found.len()
             )));
             for def in &app.not_found {
-                items.push(ListItem::new(format!("  [ ] {} ({})", def.name, def.binary)));
+                items.push(ListItem::new(format!(
+                    "  [ ] {} ({})",
+                    def.name, def.binary
+                )));
             }
         }
 
         items.push(ListItem::new(""));
-        items.push(ListItem::new(
-            "Press Enter to continue to tool selection",
-        ));
+        items.push(ListItem::new("Press Enter to continue to tool selection"));
     }
 
     if let Some(err) = &app.error {
@@ -530,21 +524,20 @@ fn draw_selection(f: &mut ratatui::Frame, area: Rect, app: &App) {
             let check = if tool.selected { "x" } else { " " };
             ListItem::new(format!(
                 "[{}] {} — {}\n    {}",
-                check, tool.def.name, tool.def.description, tool.path.display()
+                check,
+                tool.def.name,
+                tool.def.description,
+                tool.path.display()
             ))
         })
         .collect();
 
     f.render_stateful_widget(
-        List::new(items).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(
-                    " Select Tools ({}/{} selected) ",
-                    app.discovered.iter().filter(|t| t.selected).count(),
-                    app.discovered.len()
-                )),
-        ),
+        List::new(items).block(Block::default().borders(Borders::ALL).title(format!(
+            " Select Tools ({}/{} selected) ",
+            app.discovered.iter().filter(|t| t.selected).count(),
+            app.discovered.len()
+        ))),
         area,
         &mut app.list_state.clone(),
     );
@@ -552,10 +545,7 @@ fn draw_selection(f: &mut ratatui::Frame, area: Rect, app: &App) {
 
 fn draw_preview(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let mut lines = vec![
-        Line::from(format!(
-            "Target: {}",
-            app.hermes_config_path.display()
-        )),
+        Line::from(format!("Target: {}", app.hermes_config_path.display())),
         Line::from(""),
     ];
 
@@ -588,7 +578,9 @@ fn draw_done(f: &mut ratatui::Frame, area: Rect, app: &App) {
         Line::from(""),
         Line::from(Span::styled(
             format!("  Successfully configured {} CrabJar MCP server(s)", count),
-            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from(format!(
@@ -617,12 +609,12 @@ fn draw_done(f: &mut ratatui::Frame, area: Rect, app: &App) {
 fn draw_footer(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let help = match app.step {
         Step::Discovery => "Enter: continue | q: quit",
-        Step::Selection => "↑/j: down | ↓/k: up | space: toggle | Enter: next | Esc: back | q: quit",
+        Step::Selection => {
+            "↑/j: down | ↓/k: up | space: toggle | Enter: next | Esc: back | q: quit"
+        }
         Step::Preview => "Enter/y: write | Esc/n: back | q: quit",
         Step::Done => "Enter/q: exit",
     };
 
     f.render_widget(Paragraph::new(help), area);
 }
-
-

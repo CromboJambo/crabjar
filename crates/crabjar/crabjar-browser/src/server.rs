@@ -73,7 +73,7 @@ impl ObscuraServer {
 
             match client.get(format!("{base_url}/json/version")).send().await {
                 Ok(resp) if resp.status().is_success() => break,
-                Ok(_) => {} // Non-success status, keep polling
+                Ok(_) => {}  // Non-success status, keep polling
                 Err(_) => {} // Connection refused or timeout, keep polling
             }
 

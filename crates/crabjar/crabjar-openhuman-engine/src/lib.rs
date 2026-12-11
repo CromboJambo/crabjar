@@ -22,15 +22,17 @@
 
 pub mod adapter;
 pub mod config;
+pub mod config_gen;
 pub mod engine;
 pub mod error;
-pub mod config_gen;
 pub mod guard_bridge;
 pub mod telemetry_bridge;
 
 pub use adapter::{OpenHumanWorkItemRunner, WorkItemResult, WorkItemStatus};
 pub use config::{EngineConfig, ProviderConfig};
-pub use engine::{AgentEngine, EngineMetadata, OpenHumanEngine, ToolCallRecord, TurnInput, TurnOutput};
+pub use engine::{
+    AgentEngine, EngineMetadata, OpenHumanEngine, ToolCallRecord, TurnInput, TurnOutput,
+};
 pub use error::EngineError;
 
 #[cfg(test)]

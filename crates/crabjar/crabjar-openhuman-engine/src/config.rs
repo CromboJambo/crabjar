@@ -72,8 +72,7 @@ impl ProviderConfig {
             kind: "openai-compatible".into(),
             endpoint: std::env::var("INFERENCE_ENDPOINT")
                 .unwrap_or_else(|_| "http://localhost:8081/v1".into()),
-            model: std::env::var("INFERENCE_MODEL")
-                .unwrap_or_else(|_| "gpt-4o-mini".into()),
+            model: std::env::var("INFERENCE_MODEL").unwrap_or_else(|_| "gpt-4o-mini".into()),
             api_key: std::env::var("INFERENCE_API_KEY").ok(),
         }
     }
