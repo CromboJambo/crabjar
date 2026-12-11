@@ -104,6 +104,11 @@ pub struct UnslothStudioConfig {
     /// Which endpoint to use.
     pub endpoint: UnslothStudioEndpoint,
     /// API token for authentication (optional).
+    ///
+    /// Sent as BOTH `Authorization: Bearer <token>` and `x-api-key: ***
+    /// Backends are not uniform: Unsloth Studio / LM Studio accept Bearer and
+    /// ignore extra headers; Strata rejects Bearer (401) and requires x-api-key
+    /// (measured 2026-12-11). Sending both makes one token work everywhere.
     pub api_token: Option<String>,
     /// Default model to use if not specified in a request.
     pub default_model: String,

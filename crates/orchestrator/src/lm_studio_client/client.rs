@@ -80,7 +80,7 @@ impl UnslothStudioClient {
         let url = format!("{}/v1/models", self.config.base_url);
         let mut builder = self.http_client.get(&url);
         if let Some(ref token) = self.config.api_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token).header("x-api-key", token);
         }
 
         let response = builder
@@ -125,7 +125,7 @@ impl UnslothStudioClient {
 
         let mut builder = self.http_client.post(&url).json(&body);
         if let Some(ref token) = self.config.api_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token).header("x-api-key", token);
         }
 
         let response = builder
@@ -156,7 +156,7 @@ impl UnslothStudioClient {
 
         let mut builder = self.http_client.post(&url).json(&body);
         if let Some(ref token) = self.config.api_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token).header("x-api-key", token);
         }
 
         let response = builder
@@ -445,7 +445,7 @@ impl UnslothStudioClient {
         let mut builder = self.http_client.post(&url);
 
         if let Some(ref token) = self.config.api_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token).header("x-api-key", token);
         }
 
         let response = builder
@@ -486,7 +486,7 @@ impl UnslothStudioClient {
         let mut builder = self.http_client.post(&url);
 
         if let Some(ref token) = self.config.api_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token).header("x-api-key", token);
         }
 
         let response = builder
@@ -530,7 +530,7 @@ impl UnslothStudioClient {
         let mut builder = self.http_client.post(&url);
 
         if let Some(ref token) = self.config.api_token {
-            builder = builder.bearer_auth(token);
+            builder = builder.bearer_auth(token).header("x-api-key", token);
         }
 
         let response =
