@@ -356,6 +356,37 @@ fn unified_stats_default() {
 }
 
 #[test]
+fn parse_openai_usage_maps_strata_payload() {
+    // Measured Strata response shape (2026-12-11): wire names differ from
+    // UnifiedStats; direct deserialization used to fail silently here.
+    let v = serde_json::json!({
+        "prompt_tokens": 29,
+        "completion_tokens": 16,
+        "total_tokens": 45,
+        "prompt_tokens_details": {"cached_tokens": 0},
+        "completion_tokens_details": {"reasoning_tokens": 16}
+    });
+    let s = super::endpoints::openai::parse_openai_usage(&v).expect("usage should map");
+    assert_eq!(s.input_tokens, 29);
+    assert_eq!(s.total_output_tokens, 16);
+    assert_eq!(s.reasoning_output_tokens, Some(16));
+}
+
+#[test]
+fn parse_openai_usage_missing_fields_returns_none() {
+    let v = serde_json::json!({"total_tokens": 5});
+    assert!(super::endpoints::openai::parse_openai_usage(&v).is_none());
+}
+
+#[test]
+fn parse_anthropic_usage_maps_payload() {
+    let v = serde_json::json!({"input_tokens": 12, "output_tokens": 34});
+    let s = super::endpoints::anthropic::parse_anthropic_usage(&v).expect("usage should map");
+    assert_eq!(s.input_tokens, 12);
+    assert_eq!(s.total_output_tokens, 34);
+}
+
+#[test]
 fn tool_provider_info_new() {
     let info = ToolProviderInfo {
         provider_type: "mcp".to_string(),

@@ -275,9 +275,7 @@ pub(super) mod openai {
         }
         output_items.extend(tool_calls);
 
-        let stats = value
-            .get("usage")
-            .and_then(|v| serde_json::from_value::<UnifiedStats>(v.clone()).ok());
+        let stats = value.get("usage").and_then(parse_openai_usage);
 
         Ok(UnifiedChatResponse {
             model_instance_id: value
@@ -288,6 +286,28 @@ pub(super) mod openai {
             output: output_items,
             stats,
             response_id: None,
+        })
+    }
+
+    /// Maps an OpenAI-style `usage` object onto `UnifiedStats`.
+    ///
+    /// Wire names differ from the unified struct (`prompt_tokens` →
+    /// `input_tokens`, `completion_tokens` → `total_output_tokens`) and
+    /// reasoning tokens nest under `completion_tokens_details.reasoning_tokens`.
+    /// Direct deserialization fails on the missing required fields, which
+    /// previously dropped all usage data silently (stats=None → zero-token
+    /// metrics with estimated output). Measured against Strata 2026-12-11.
+    pub(crate) fn parse_openai_usage(value: &serde_json::Value) -> Option<UnifiedStats> {
+        Some(UnifiedStats {
+            input_tokens: value.get("prompt_tokens")?.as_i64()?,
+            total_output_tokens: value.get("completion_tokens")?.as_i64()?,
+            reasoning_output_tokens: value
+                .get("completion_tokens_details")
+                .and_then(|d| d.get("reasoning_tokens"))
+                .and_then(|v| v.as_i64()),
+            tokens_per_second: None,
+            time_to_first_token_seconds: None,
+            model_load_time_seconds: None,
         })
     }
 
@@ -434,9 +454,7 @@ pub(super) mod anthropic {
             }
         }
 
-        let stats = value
-            .get("usage")
-            .and_then(|v| serde_json::from_value::<UnifiedStats>(v.clone()).ok());
+        let stats = value.get("usage").and_then(parse_anthropic_usage);
 
         Ok(UnifiedChatResponse {
             model_instance_id: value
@@ -447,6 +465,22 @@ pub(super) mod anthropic {
             output: output_items,
             stats,
             response_id: None,
+        })
+    }
+
+    /// Maps an Anthropic-style `usage` object onto `UnifiedStats`.
+    ///
+    /// Anthropic reports `input_tokens`/`output_tokens` at the top level.
+    /// Direct deserialization failed on the missing `total_output_tokens`
+    /// field, silently dropping usage — same bug class as the OpenAI path.
+    pub(crate) fn parse_anthropic_usage(value: &serde_json::Value) -> Option<UnifiedStats> {
+        Some(UnifiedStats {
+            input_tokens: value.get("input_tokens")?.as_i64()?,
+            total_output_tokens: value.get("output_tokens")?.as_i64()?,
+            reasoning_output_tokens: None,
+            tokens_per_second: None,
+            time_to_first_token_seconds: None,
+            model_load_time_seconds: None,
         })
     }
 
