@@ -35,7 +35,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev
+        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
     - name: Run clippy (deny warnings)
       run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -49,7 +49,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev
+        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
     - name: Build all targets
       run: cargo build --workspace --all-targets --verbose
 
@@ -63,7 +63,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev
+        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
     - name: Run tests
       run: cargo test --workspace --all-targets --verbose
 
@@ -77,12 +77,12 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev
+        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
     - name: Reproducible build check
       run: |
         echo "=== Reproducible Build Check ==="
-        echo "Step 1: Verifying Cargo.lock is up-to-date (pinned deps)..."
-        cargo update --locked || { echo "ERROR: Cargo.lock out of date. Run 'cargo update' and commit the result."; exit 1; }
+        echo "Step 1: Verifying Cargo.lock matches manifests (pinned deps)..."
+        cargo metadata --locked --format-version 1 > /dev/null || { echo "ERROR: Cargo.lock out of sync with manifests. Run 'cargo update' and commit the result."; exit 1; }
         echo "Step 2: Cleaning build artifacts for fresh build..."
         cargo clean
         echo "Step 3: Building with deterministic settings..."
@@ -134,7 +134,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev
+        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
     - name: Run E2E smoke tests (~30s)
       run: cargo test --test e2e --release
 
@@ -150,7 +150,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev
+        sudo apt-get install -y pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev libnotify-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
     - name: Run full E2E integration suite (~5min)
       run: cargo test --test e2e_full --release
   semver-check:
