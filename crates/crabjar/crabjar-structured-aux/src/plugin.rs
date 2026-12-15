@@ -23,11 +23,24 @@ pub struct StructuredAuxPlugin {
     base_url: Option<String>,
     model: Option<String>,
     criteria_path: String,
+    /// When true, use the native `/v1/systemone` decision protocol instead of
+    /// chat completions. Required for decision-only models (e.g. Kev-9B) that
+    /// reject `/v1/chat/completions` with HTTP 501.
+    pub(crate) use_systemone: bool,
 }
 
 impl StructuredAuxPlugin {
     pub fn new(api_key: Option<String>) -> Self {
         Self::with_config(None, None, api_key)
+    }
+
+    /// Create a plugin configured for a decision-only model speaking the native
+    /// `/v1/systemone` protocol (e.g. Kev-9B on jambo:34159). No API key needed
+    /// for local llama-server instances.
+    pub fn with_systemone(base_url: String, model: Option<String>) -> Self {
+        let mut plugin = Self::with_config(Some(base_url), model, None);
+        plugin.use_systemone = true;
+        plugin
     }
 
     /// Create with explicit configuration.
@@ -51,6 +64,7 @@ impl StructuredAuxPlugin {
             base_url,
             model,
             criteria_path,
+            use_systemone: false,
         }
     }
 
@@ -156,6 +170,197 @@ impl StructuredAuxPlugin {
                 name: self.name.clone(),
                 reason: "OPENROUTER_API_KEY not set".to_string(),
             }),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Native /v1/systemone protocol (decision-only models, e.g. Kev-9B)
+    // -----------------------------------------------------------------------
+
+    /// Build a systemone `questions` object from a criteria file.
+    ///
+    /// Maps the criteria's options array to the `criteria` map (option id →
+    /// description) and folds the description + evaluation factors into the
+    /// question instructions, per the server-decision.cpp request schema:
+    /// top-level `state` + `questions` object keyed by id, each question with
+    /// `type: "choice"`, `instructions`, and `criteria`.
+    pub(crate) fn systemone_questions_from_criteria(
+        &self,
+        criteria: &serde_json::Value,
+    ) -> serde_json::Value {
+        let description = criteria
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Choose the most appropriate option.");
+
+        let mut instructions = format!("{}\n\nConsider these factors:\n", description);
+        if let Some(factors) = criteria
+            .get("evaluation_factors")
+            .and_then(|v| v.as_array())
+        {
+            for factor in factors.iter().filter_map(|v| v.as_str()) {
+                instructions.push_str(&format!("- {}\n", factor));
+            }
+        }
+
+        let mut criteria_map = serde_json::Map::new();
+        if let Some(options) = criteria.get("options").and_then(|v| v.as_array()) {
+            for option in options {
+                if let (Some(id), Some(desc)) = (
+                    option.get("id").and_then(|v| v.as_str()),
+                    option.get("description").and_then(|v| v.as_str()),
+                ) {
+                    criteria_map.insert(id.to_string(), serde_json::Value::String(desc.to_string()));
+                }
+            }
+        }
+
+        let mut questions = serde_json::Map::new();
+        questions.insert(
+            "decision".to_string(),
+            serde_json::json!({
+                "type": "choice",
+                "instructions": instructions,
+                "criteria": criteria_map,
+            }),
+        );
+        serde_json::Value::Object(questions)
+    }
+
+    /// Build a systemone `questions` object from dynamic options
+    /// (option key → optional description). Used by priority, resource, and
+    /// MCP-selection handlers where the option set is provided at call time.
+    pub(crate) fn systemone_questions_dynamic(
+        &self,
+        instructions: &str,
+        options: &[(String, Option<String>)],
+    ) -> serde_json::Value {
+        let mut criteria_map = serde_json::Map::new();
+        for (key, desc) in options {
+            criteria_map.insert(
+                key.clone(),
+                serde_json::Value::String(desc.clone().unwrap_or_else(|| key.clone())),
+            );
+        }
+
+        let mut questions = serde_json::Map::new();
+        questions.insert(
+            "decision".to_string(),
+            serde_json::json!({
+                "type": "choice",
+                "instructions": instructions,
+                "criteria": criteria_map,
+            }),
+        );
+        serde_json::Value::Object(questions)
+    }
+
+    /// Make a native `/v1/systemone` decision call and normalize the response.
+    ///
+    /// Returns `{"answer": <choice>, "confidence": <f64>, "probabilities": {...}}`
+    /// so handlers can treat both protocols uniformly via the `answer` field.
+    pub async fn make_systemone_call(
+        &self,
+        state: serde_json::Value,
+        questions: serde_json::Value,
+    ) -> Result<serde_json::Value, PluginError> {
+        let url = format!("{}/v1/systemone", self.get_base_url());
+
+        let request = serde_json::json!({
+            "state": state,
+            "questions": questions,
+        });
+
+        let response = self
+            .client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .body(request.to_string())
+            .send()
+            .await
+            .map_err(|e| PluginError::Execution {
+                name: self.name.clone(),
+                reason: format!("HTTP request failed: {}", e),
+            })?;
+
+        let status = response.status();
+        let body = response.text().await.map_err(|e| PluginError::Execution {
+            name: self.name.clone(),
+            reason: format!("Failed to read response: {}", e),
+        })?;
+
+        if !status.is_success() {
+            return Err(PluginError::Execution {
+                name: self.name.clone(),
+                reason: format!("systemone API error ({}): {}", status, body),
+            });
+        }
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&body).map_err(PluginError::Serialization)?;
+
+        // Extract the scored answer for the "decision" question.
+        let answer_obj = parsed
+            .get("answers")
+            .and_then(|a| a.get("decision"))
+            .ok_or_else(|| PluginError::Execution {
+                name: self.name.clone(),
+                reason: format!("No 'decision' answer in systemone response: {}", body),
+            })?;
+
+        let choice = answer_obj
+            .get("choice")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| PluginError::Execution {
+                name: self.name.clone(),
+                reason: format!("No 'choice' field in systemone answer: {}", body),
+            })?;
+
+        Ok(serde_json::json!({
+            "answer": choice,
+            "confidence": answer_obj.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            "probabilities": answer_obj.get("probabilities").cloned().unwrap_or_default(),
+        }))
+    }
+
+    /// Execute a criteria-file-driven decision using whichever protocol is
+    /// configured (systemone for decision-only models, chat completions otherwise).
+    pub(crate) async fn decide_from_criteria(
+        &self,
+        criteria_name: &str,
+        context: serde_json::Value,
+    ) -> Result<serde_json::Value, PluginError> {
+        let criteria = self.load_criteria(criteria_name)?;
+        if self.use_systemone {
+            let questions = self.systemone_questions_from_criteria(&criteria);
+            self.make_systemone_call(context, questions).await
+        } else {
+            let prompt = self.build_structured_prompt(&criteria, context);
+            self.make_decision_call(serde_json::json!({}), vec![], Some(&prompt))
+                .await
+        }
+    }
+
+    /// Execute a dynamic-options decision using whichever protocol is configured.
+    /// `question_id` names the question on the chat-completions path; options
+    /// are (key, optional description) pairs.
+    pub(crate) async fn decide_dynamic(
+        &self,
+        question_id: &str,
+        instructions: &str,
+        state: serde_json::Value,
+        options: &[(String, Option<String>)],
+    ) -> Result<serde_json::Value, PluginError> {
+        if self.use_systemone {
+            let questions = self.systemone_questions_dynamic(instructions, options);
+            self.make_systemone_call(state, questions).await
+        } else {
+            let names: Vec<String> = options.iter().map(|(k, _)| k.clone()).collect();
+            let questions = vec![serde_json::json!({
+                "name": question_id,
+                "options": names,
+            })];
+            self.make_decision_call(state, questions, None).await
         }
     }
 

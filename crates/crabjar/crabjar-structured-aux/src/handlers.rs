@@ -1,4 +1,10 @@
 //! Handler methods for each auxiliary task type.
+//!
+//! Each handler extracts its arguments, then delegates to either
+//! [`StructuredAuxPlugin::decide_from_criteria`] (criteria-file-driven) or
+//! [`StructuredAuxPlugin::decide_dynamic`] (call-time options). Both dispatch
+//! on the configured protocol: native `/v1/systemone` for decision-only models
+//! (e.g. Kev-9B), chat completions otherwise.
 
 use crate::plugin::StructuredAuxPlugin;
 use crabjar_plugin::ToolResult;
@@ -6,6 +12,14 @@ use crabjar_plugin::ToolResult;
 /// Escape a string for JSON embedding.
 fn escaped_json(s: &str) -> String {
     serde_json::to_string(&s).unwrap_or_default()
+}
+
+/// Strip surrounding brackets from a chat-model answer (`[option]` → `option`).
+fn clean_answer(s: &str) -> String {
+    s.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string()
 }
 
 impl StructuredAuxPlugin {
@@ -17,33 +31,13 @@ impl StructuredAuxPlugin {
         let request = args.get("request").and_then(|v| v.as_str()).unwrap_or("");
         let policy = args.get("policy").and_then(|v| v.as_str()).unwrap_or("");
 
-        // Load structured criteria for approval decisions.
-        let criteria = self.load_criteria("approval-decision")?;
-
-        // Build context for the decision.
         let context = serde_json::json!({
             "request": request,
             "policy": policy
         });
 
-        // Build structured prompt from criteria and context.
-        let prompt = self.build_structured_prompt(&criteria, context);
-
-        // Make the decision call with the structured prompt.
-        let result = self
-            .make_decision_call(serde_json::json!({}), vec![], Some(&prompt))
-            .await?;
-        let verdict = result
-            .get("answer")
-            .and_then(|v| v.as_str())
-            .unwrap_or("needs_review");
-
-        // Clean up the response - strip brackets if present.
-        let verdict = verdict
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
+        let result = self.decide_from_criteria("approval-decision", context).await?;
+        let verdict = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or("needs_review"));
 
         Ok(ToolResult {
             stdout: format!("{{\"verdict\":\"{}\"}}", verdict),
@@ -59,24 +53,15 @@ impl StructuredAuxPlugin {
         args: serde_json::Value,
     ) -> Result<ToolResult, crabjar_plugin::PluginError> {
         let request = args.get("request").and_then(|v| v.as_str()).unwrap_or("");
-        let tools_value = args.get("tools");
 
-        // Parse available tools into options.
-        let mut questions = vec![];
-        if let Some(tools) = tools_value
-            && let Some(tool_list) = tools.as_array()
-        {
-            let tool_names: Vec<String> = tool_list
-                .iter()
-                .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
-                .map(|s| s.to_string())
-                .collect();
-
-            if !tool_names.is_empty() {
-                questions.push(serde_json::json!({
-                    "name": "tool",
-                    "options": tool_names
-                }));
+        // Parse available tools into (name, optional description) options.
+        let mut options: Vec<(String, Option<String>)> = vec![];
+        if let Some(tool_list) = args.get("tools").and_then(|v| v.as_array()) {
+            for tool in tool_list {
+                if let Some(name) = tool.get("name").and_then(|n| n.as_str()) {
+                    let desc = tool.get("description").and_then(|d| d.as_str()).map(|s| s.to_string());
+                    options.push((name.to_string(), desc));
+                }
             }
         }
 
@@ -85,10 +70,15 @@ impl StructuredAuxPlugin {
             "available_tools": args.get("tools")
         });
 
-        let result = self.make_decision_call(state, questions, None).await?;
-
-        // Extract the tool selection from the decision response.
-        let tool = result.get("answer").and_then(|v| v.as_str()).unwrap_or("");
+        let result = self
+            .decide_dynamic(
+                "tool",
+                "Select which tool best fulfills the request.",
+                state,
+                &options,
+            )
+            .await?;
+        let tool = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or(""));
 
         Ok(ToolResult {
             stdout: format!("{{\"tool\":\"{}\"}}", tool),
@@ -106,33 +96,13 @@ impl StructuredAuxPlugin {
         let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
         let context = args.get("context").and_then(|v| v.as_str()).unwrap_or("");
 
-        // Load structured criteria for risk assessment.
-        let criteria = self.load_criteria("risk-assessment")?;
-
-        // Build context for the decision.
         let decision_context = serde_json::json!({
             "action": action,
             "context": context
         });
 
-        // Build structured prompt from criteria and context.
-        let prompt = self.build_structured_prompt(&criteria, decision_context);
-
-        // Make the decision call with the structured prompt.
-        let result = self
-            .make_decision_call(serde_json::json!({}), vec![], Some(&prompt))
-            .await?;
-        let risk = result
-            .get("answer")
-            .and_then(|v| v.as_str())
-            .unwrap_or("medium");
-
-        // Clean up the response - strip brackets if present.
-        let risk = risk
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
+        let result = self.decide_from_criteria("risk-assessment", decision_context).await?;
+        let risk = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or("medium"));
 
         Ok(ToolResult {
             stdout: format!("{{\"risk_level\":\"{}\"}}", risk),
@@ -148,22 +118,14 @@ impl StructuredAuxPlugin {
         args: serde_json::Value,
     ) -> Result<ToolResult, crabjar_plugin::PluginError> {
         let tasks_value = args.get("tasks");
-        let mut questions = vec![];
+        let mut options: Vec<(String, Option<String>)> = vec![];
 
-        if let Some(tasks) = tasks_value
-            && let Some(task_list) = tasks.as_array()
-        {
-            let task_names: Vec<String> = task_list
-                .iter()
-                .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
-                .map(|s| s.to_string())
-                .collect();
-
-            if !task_names.is_empty() {
-                questions.push(serde_json::json!({
-                    "name": "highest_priority",
-                    "options": task_names
-                }));
+        if let Some(task_list) = tasks_value.and_then(|v| v.as_array()) {
+            for task in task_list {
+                if let Some(name) = task.get("name").and_then(|n| n.as_str()) {
+                    let desc = task.get("description").and_then(|d| d.as_str()).map(|s| s.to_string());
+                    options.push((name.to_string(), desc));
+                }
             }
         }
 
@@ -172,8 +134,15 @@ impl StructuredAuxPlugin {
             "instruction": "Select the highest priority task"
         });
 
-        let result = self.make_decision_call(state, questions, None).await?;
-        let priority = result.get("answer").and_then(|v| v.as_str()).unwrap_or("");
+        let result = self
+            .decide_dynamic(
+                "highest_priority",
+                "Select the highest priority task to handle first.",
+                state,
+                &options,
+            )
+            .await?;
+        let priority = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or(""));
 
         Ok(ToolResult {
             stdout: format!("{{\"highest_priority\":\"{}\"}}", priority),
@@ -191,33 +160,13 @@ impl StructuredAuxPlugin {
         let error = args.get("error").and_then(|v| v.as_str()).unwrap_or("");
         let attempts = args.get("attempts").and_then(|v| v.as_i64()).unwrap_or(0);
 
-        // Load structured criteria for retry decisions.
-        let criteria = self.load_criteria("retry-decision")?;
-
-        // Build context for the decision.
         let decision_context = serde_json::json!({
             "error": error,
             "attempts_made": attempts
         });
 
-        // Build structured prompt from criteria and context.
-        let prompt = self.build_structured_prompt(&criteria, decision_context);
-
-        // Make the decision call with the structured prompt.
-        let result = self
-            .make_decision_call(serde_json::json!({}), vec![], Some(&prompt))
-            .await?;
-        let decision = result
-            .get("answer")
-            .and_then(|v| v.as_str())
-            .unwrap_or("give_up");
-
-        // Clean up the response - strip brackets if present.
-        let decision = decision
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
+        let result = self.decide_from_criteria("retry-decision", decision_context).await?;
+        let decision = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or("give_up"));
 
         Ok(ToolResult {
             stdout: format!("{{\"decision\":\"{}\"}}", decision),
@@ -233,33 +182,31 @@ impl StructuredAuxPlugin {
         args: serde_json::Value,
     ) -> Result<ToolResult, crabjar_plugin::PluginError> {
         let request = args.get("request").and_then(|v| v.as_str()).unwrap_or("");
-        let resources_value = args.get("resources");
 
-        let mut questions = vec![];
-        if let Some(resources) = resources_value
-            && let Some(resource_list) = resources.as_array()
-        {
-            let resource_names: Vec<String> = resource_list
-                .iter()
-                .filter_map(|r| r.get("name").and_then(|n| n.as_str()))
-                .map(|s| s.to_string())
-                .collect();
-
-            if !resource_names.is_empty() {
-                questions.push(serde_json::json!({
-                    "name": "resource",
-                    "options": resource_names
-                }));
+        let mut options: Vec<(String, Option<String>)> = vec![];
+        if let Some(resource_list) = args.get("resources").and_then(|v| v.as_array()) {
+            for resource in resource_list {
+                if let Some(name) = resource.get("name").and_then(|n| n.as_str()) {
+                    let desc = resource.get("description").and_then(|d| d.as_str()).map(|s| s.to_string());
+                    options.push((name.to_string(), desc));
+                }
             }
         }
 
         let state = serde_json::json!({
             "request": request,
-            "available_resources": resources_value
+            "available_resources": args.get("resources")
         });
 
-        let result = self.make_decision_call(state, questions, None).await?;
-        let resource = result.get("answer").and_then(|v| v.as_str()).unwrap_or("");
+        let result = self
+            .decide_dynamic(
+                "resource",
+                "Select which resource should handle this request.",
+                state,
+                &options,
+            )
+            .await?;
+        let resource = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or(""));
 
         Ok(ToolResult {
             stdout: format!("{{\"resource\":\"{}\"}}", resource),
@@ -270,10 +217,20 @@ impl StructuredAuxPlugin {
     }
 
     /// Handle compression task.
+    ///
+    /// Chat-completions only: compression requires text generation, which
+    /// decision-only models (Kev-9B via /v1/systemone) cannot perform.
     pub async fn handle_compression(
         &self,
         args: serde_json::Value,
     ) -> Result<ToolResult, crabjar_plugin::PluginError> {
+        if self.use_systemone {
+            return Err(crabjar_plugin::PluginError::Execution {
+                name: self.name.clone(),
+                reason: "compression requires text generation; not supported by decision-only models (systemone protocol)".to_string(),
+            });
+        }
+
         let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
 
         // Compression uses a different approach — summarize the text into a compact form.
