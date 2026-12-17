@@ -119,6 +119,9 @@ async fn main() {
             .unwrap_or_else(|err| error_response(&err.to_string(), true)),
         Some(CliCommand::Backend { command }) => handle_backend_command(command)
             .unwrap_or_else(|err| error_response(&err.to_string(), true)),
+        Some(CliCommand::Models { command }) => commands::models::handle(command)
+            .await
+            .unwrap_or_else(|err| error_response(&err.to_string(), true)),
         Some(CliCommand::Tool { command }) => handle_tool_command(command)
             .await
             .unwrap_or_else(|err| error_response(&err.to_string(), true)),
@@ -410,6 +413,8 @@ fn usage_lines() -> &'static [&'static str] {
         "crabjar doctor check",
         "crabjar backend set --backend=<unsloth-studio|native>",
         "crabjar backend get",
+        "crabjar models list [--endpoint <url>]... [--config <path>] [--timeout-secs <n>]",
+        "crabjar models tui [--endpoint <url>]... [--config <path>] [--timeout-secs <n>]",
         "crabjar attempts status",
         "crabjar attempts rewind <commit> [--workdir <dir>] [--trunk <sha>] [--dry-run]",
         "crabjar habitat contract [--queue-path <p>] [--guard-db <p>] [--out <p>]",

@@ -209,6 +209,31 @@ pub enum BackendCommand {
     Get,
 }
 
+/// Shared flags for `crabjar models list` / `crabjar models tui`
+#[derive(Debug, clap::Args, Clone)]
+pub struct ModelsArgs {
+    /// Endpoint base URL to probe (repeatable; e.g. --endpoint http://ftw3:8090)
+    #[arg(long = "endpoint")]
+    pub endpoint: Vec<String>,
+
+    /// Path to models.toml config (default: ~/.config/crabjar/models.toml)
+    #[arg(long)]
+    pub config: Option<String>,
+
+    /// Per-endpoint probe timeout in seconds
+    #[arg(long, default_value = "5")]
+    pub timeout_secs: u64,
+}
+
+/// Model discovery across inference endpoints
+#[derive(Debug, Subcommand, Clone)]
+pub enum ModelsCommand {
+    /// List available models as structured JSON (agent-consumable)
+    List(ModelsArgs),
+    /// Interactive TUI browser for model discovery (herdr-friendly)
+    Tui(ModelsArgs),
+}
+
 /// MCP client subcommands — connect to external MCP servers and call their tools
 #[derive(Debug, Subcommand, Clone)]
 pub enum McpCommand {

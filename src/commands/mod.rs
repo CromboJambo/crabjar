@@ -9,6 +9,8 @@ pub mod decide_learning;
 pub mod decide_rules;
 pub mod guard;
 pub mod habitat;
+pub mod models;
+pub mod models_tui;
 pub mod semantic;
 pub mod state;
 

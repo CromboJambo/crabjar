@@ -101,6 +101,12 @@ pub enum CliCommand {
         command: BackendCommand,
     },
 
+    /// Discover available models across inference endpoints
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+
     /// Manage tool registry
     Tool {
         #[command(subcommand)]
