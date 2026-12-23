@@ -205,6 +205,21 @@ impl StateStore {
         Ok(())
     }
 
+    /// Sign off a verifier's board message (spec §4.4 gate), enforcing the
+    /// role+status guard atomically in SQL: only an `active` message from a
+    /// `verifier` on this swarm qualifies. Anything else — a worker/coordinator
+    /// message, an already-signed-off or stalled message, or the wrong swarm —
+    /// affects zero rows and returns `false`. This is the gate `swarm_finish`
+    /// requires (via [`StateStore::swarm_wait`]) before releasing resources.
+    pub fn sign_off_message(&self, swarm_id: &str, msg_id: &str) -> Result<bool, BoardError> {
+        let changed = self.db.execute(
+            "UPDATE board_messages SET status = ? \
+             WHERE id = ? AND swarm_id = ? AND role = 'verifier' AND status = 'active'",
+            params![BoardMessageStatus::SignedOff.as_str(), msg_id, swarm_id],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Count active messages for a swarm (for stall detection / monitoring).
     pub fn active_message_count(&self, swarm_id: &str) -> Result<usize, BoardError> {
         let count: usize = self.db.query_row(
@@ -400,5 +415,34 @@ mod tests {
         store.mark_stalled(&msgs[0].id).unwrap();
         let count_after = store.active_message_count("swarm-001").unwrap();
         assert_eq!(count_after, 1);
+    }
+
+    #[test]
+    fn sign_off_message_enforces_verifier_active_gate() {
+        let (store, _dir) = test_store();
+
+        // A worker message can never be signed off.
+        let wmsg = store
+            .post_message("s1", BoardRole::Worker, "worker-1", "progress", None)
+            .unwrap();
+        assert!(!store.sign_off_message("s1", &wmsg.id).unwrap());
+
+        // An active verifier message can — exactly once.
+        let vmsg = store
+            .post_message("s1", BoardRole::Verifier, "verifier-1", "approved", None)
+            .unwrap();
+        assert!(store.sign_off_message("s1", &vmsg.id).unwrap());
+        // Re-sign-off is a no-op (no longer `active`).
+        assert!(!store.sign_off_message("s1", &vmsg.id).unwrap());
+
+        // Wrong swarm never matches.
+        let vmsg2 = store
+            .post_message("s2", BoardRole::Verifier, "verifier-1", "ok", None)
+            .unwrap();
+        assert!(!store.sign_off_message("s1", &vmsg2.id).unwrap());
+
+        // The gate `swarm_finish` reads now resolves for s1 (and only s1).
+        assert!(store.swarm_wait("s1").unwrap().is_some());
+        assert!(store.swarm_wait("s2").unwrap().is_none());
     }
 }

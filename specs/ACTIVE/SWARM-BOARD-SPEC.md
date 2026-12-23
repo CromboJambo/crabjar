@@ -138,6 +138,7 @@ JWT-protected routes (worker tokens from `/workers/login`), all following the cr
 | `GET /swarm/board/{swarm_id}?limit=N` | Recent messages, most recent first (N ≤ 500) |
 | `GET /swarm/wait/{swarm_id}/{member}?timeout_secs=N&poll_ms=M` | Long-poll for a wake; server-side cap 60s (`MAX_WAIT_SECS`), workers re-poll after |
 | `POST /swarm/stall-check/{swarm_id}` | One stall-detection pass (`{max_age_secs?}`, default 300); self-healing, safe to repeat |
+| `POST /swarm/signoff/{swarm_id}` | Verifier signs off the run (`{message_id}`); store enforces the active-verifier gate atomically. Required before `/swarm/finish` will release resources (§4.4) |
 | `POST /swarm/finish/{swarm_id}` | End run after sign-off; releases riod allocations via the conductor's configured socket (`{client_id?}`) |
 
 Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter::post_and_route*`, `PacingLimits` — pi-swarm defaults 5s/40); the raw store path stays unpaced for system records (terminal close messages) and migrations.

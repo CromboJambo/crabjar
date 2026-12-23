@@ -319,6 +319,7 @@ pub fn routes(conductor: ConductorState) -> Router {
             "/swarm/stall-check/{swarm_id}",
             post(board::stall_check_handler),
         )
+        .route("/swarm/signoff/{swarm_id}", post(board::signoff_handler))
         .route(
             "/swarm/finish/{swarm_id}",
             post(board::finish_swarm_handler),

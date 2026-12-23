@@ -62,6 +62,12 @@ pub struct FinishBody {
     pub client_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SignoffBody {
+    /// The board message (posted by a verifier) to mark as the run's sign-off.
+    pub message_id: String,
+}
+
 // ─── Helpers ───────────────────────────────────────────────────────
 
 fn parse_role(s: &str) -> Result<BoardRole, String> {
@@ -302,5 +308,43 @@ pub async fn finish_swarm_handler(
         })),
         Ok(Err(e)) => error_json(e.to_string()),
         Err(e) => error_json(format!("swarm finish join error: {e}")),
+    }
+}
+
+/// `POST /swarm/signoff/{swarm_id}` — verifier signs off the run (spec §4.4).
+///
+/// Marks the referenced board message `signed_off`. The store enforces the
+/// gate atomically: only an *active* message from a *verifier* on this swarm
+/// qualifies; anything else returns an error. This is the state `swarm_finish`
+/// requires (via `swarm_wait`) before it will release resources — without a
+/// sign-off, finish refuses cleanly.
+pub async fn signoff_handler(
+    State(conductor): State<ConductorState>,
+    Path(swarm_id): Path<String>,
+    body: Json<SignoffBody>,
+) -> Json<serde_json::Value> {
+    let message_id = body.0.message_id;
+    let swarm_for_task = swarm_id.clone();
+    let message_for_task = message_id.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        c.store()
+            .sign_off_message(&swarm_for_task, &message_for_task)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(true)) => Json(json!({
+            "status": "ok",
+            "signed_off": true,
+            "swarm_id": swarm_id,
+            "message_id": message_id,
+        })),
+        Ok(Ok(false)) => error_json(format!(
+            "message {message_id} is not an active verifier message on swarm {swarm_id} — cannot sign off"
+        )),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("signoff join error: {e}")),
     }
 }
