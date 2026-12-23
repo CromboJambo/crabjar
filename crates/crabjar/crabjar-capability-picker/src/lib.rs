@@ -32,14 +32,20 @@
 
 pub mod activation;
 pub mod capability;
+pub mod decision;
 pub mod error;
 pub mod picker;
+pub mod rules;
 pub mod source;
 pub mod strategy;
 
 pub use activation::{ActivationSource, ActivationStore};
 pub use capability::{Capability, CapabilityKind, Selection, TaskContext};
+pub use decision::{
+    CandidateInfo, CompositeStrategy, DecisionClient, DecisionRequest, DecisionResponse, JevBackend,
+};
 pub use error::{PickerError, Result};
 pub use picker::Picker;
+pub use rules::{DomainRule, InProcessRules};
 pub use source::{collect_all, collect_skill_capabilities, collect_tool_capabilities};
 pub use strategy::{SelectionStrategy, TriggerMatcher};

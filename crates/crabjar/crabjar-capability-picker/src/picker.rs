@@ -15,6 +15,8 @@ pub struct Picker<'a> {
     capabilities: Vec<Capability>,
     store: ActivationStore<'a>,
     strategy: Box<dyn SelectionStrategy>,
+    /// Always-on core: active in every session regardless of selection.
+    core: Vec<String>,
 }
 
 impl<'a> Picker<'a> {
@@ -29,7 +31,24 @@ impl<'a> Picker<'a> {
             capabilities,
             store,
             strategy,
+            core: Vec::new(),
         }
+    }
+
+    /// Set the always-on core capability ids (builder).
+    ///
+    /// Core capabilities are active in every session; explicit deactivation
+    /// of a core id is rejected and model proposals cannot turn them off.
+    #[must_use]
+    pub fn with_core(mut self, core: Vec<String>) -> Self {
+        self.core = core;
+        self
+    }
+
+    /// The always-on core ids (empty by default).
+    #[must_use]
+    pub fn core_ids(&self) -> &[String] {
+        &self.core
     }
 
     /// The full catalog (skills + tools), in projection order.
@@ -67,6 +86,14 @@ impl<'a> Picker<'a> {
             self.store
                 .set_active(session, id, true, ActivationSource::Picker)?;
         }
+        for id in &sel.deactivate {
+            if self.core.contains(id) {
+                continue; // core overrides model proposals
+            }
+            self.get(id)?;
+            self.store
+                .set_active(session, id, false, ActivationSource::Picker)?;
+        }
         Ok(())
     }
 
@@ -86,6 +113,9 @@ impl<'a> Picker<'a> {
     /// Propagates store failures; errors if the id is not in the catalog.
     pub fn deactivate(&self, session: &str, cap_id: &str) -> Result<()> {
         self.get(cap_id)?;
+        if self.core.iter().any(|c| c == cap_id) {
+            return Err(PickerError::CoreCapability(cap_id.to_string()));
+        }
         self.store
             .set_active(session, cap_id, false, ActivationSource::Manual)
     }
@@ -95,7 +125,12 @@ impl<'a> Picker<'a> {
     /// # Errors
     /// Propagates store failures.
     pub fn list_active(&self, session: &str) -> Result<Vec<Capability>> {
-        let active = self.store.list_active(session)?;
+        let mut active = self.store.list_active(session)?;
+        for id in &self.core {
+            if !active.contains(id) {
+                active.push(id.clone());
+            }
+        }
         Ok(self
             .capabilities
             .iter()
@@ -190,5 +225,42 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         let p = build_picker(&conn);
         assert_eq!(p.catalog().len(), 2);
+    }
+
+    #[test]
+    fn core_capabilities_are_always_active() {
+        let conn = Connection::open_in_memory().unwrap();
+        let p = build_picker(&conn).with_core(vec!["skill:cargo-graph".to_string()]);
+        // No session rows at all — the core still shows.
+        let active = p.list_active("s1").unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "skill:cargo-graph");
+    }
+
+    #[test]
+    fn explicit_deactivate_of_core_errors() {
+        let conn = Connection::open_in_memory().unwrap();
+        let p = build_picker(&conn).with_core(vec!["skill:cooking".to_string()]);
+        let err = p.deactivate("s1", "skill:cooking");
+        assert!(matches!(err, Err(PickerError::CoreCapability(_))));
+    }
+
+    #[test]
+    fn apply_deactivates_non_core_but_never_core() {
+        let conn = Connection::open_in_memory().unwrap();
+        let p = build_picker(&conn).with_core(vec!["skill:cargo-graph".to_string()]);
+        p.activate("s1", "skill:cooking").unwrap();
+        p.activate("s1", "skill:cargo-graph").unwrap();
+        let sel = Selection {
+            activate: vec![],
+            deactivate: vec!["skill:cooking".into(), "skill:cargo-graph".into()],
+            rationale: String::new(),
+            confidence: 0.0,
+        };
+        p.apply("s1", &sel).unwrap();
+        let active = p.list_active("s1").unwrap();
+        // Core survives the proposal; cooking is gone.
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "skill:cargo-graph");
     }
 }

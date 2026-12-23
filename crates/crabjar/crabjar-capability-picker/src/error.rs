@@ -24,6 +24,14 @@ pub enum PickerError {
     /// A selection strategy failed or produced an invalid result.
     #[error("selection strategy error: {0}")]
     Strategy(String),
+
+    /// The decision client (escalation brain) failed.
+    #[error("decision client error: {0}")]
+    Decision(String),
+
+    /// The capability is part of the always-on core and cannot be deactivated.
+    #[error("capability is always-on core: {0}")]
+    CoreCapability(String),
 }
 
 /// Convenience result alias for this crate.
