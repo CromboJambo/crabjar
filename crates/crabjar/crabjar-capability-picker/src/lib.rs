@@ -47,6 +47,6 @@ pub use decision::{
 };
 pub use error::{PickerError, Result};
 pub use picker::Picker;
-pub use rules::{DomainRule, InProcessRules};
+pub use rules::{DomainRule, InProcessRules, load_rules, parse_rules};
 pub use source::{collect_all, collect_skill_capabilities, collect_tool_capabilities};
 pub use strategy::{SelectionStrategy, TriggerMatcher};

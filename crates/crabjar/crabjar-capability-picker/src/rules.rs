@@ -9,7 +9,7 @@
 
 use crate::capability::tokenize;
 use crate::decision::{DecisionClient, DecisionRequest, DecisionResponse};
-use crate::error::Result;
+use crate::error::{PickerError, Result};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -176,6 +176,73 @@ impl DecisionClient for InProcessRules {
     }
 }
 
+// --- Rule-set config file (policy as data; spec §10.2 philosophy) ---
+
+/// Config format: one rule per line, pipe-delimited fields —
+/// `name | keyword1,keyword2 | match_token1,match_token2 | boost`.
+/// `#` comments and blank lines are ignored. Tokens are lowercased on parse to
+/// match [`tokenize`]'s case folding. Errors carry 1-based line numbers so
+/// curation mistakes are actionable.
+pub fn parse_rules(text: &str) -> Result<Vec<DomainRule>> {
+    let mut rules = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |msg: String| PickerError::Config(format!("line {}: {msg}", idx + 1));
+        let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+        if parts.len() != 4 {
+            return Err(at(format!(
+                "expected 4 pipe-delimited fields, got {}",
+                parts.len()
+            )));
+        }
+        if parts[0].is_empty() {
+            return Err(at("rule name is empty".to_string()));
+        }
+        let tokens = |field: &str| -> Vec<String> {
+            field
+                .split(',')
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect()
+        };
+        let keywords = tokens(parts[1]);
+        if keywords.is_empty() {
+            return Err(at("keyword list is empty".to_string()));
+        }
+        let match_tokens = tokens(parts[2]);
+        if match_tokens.is_empty() {
+            return Err(at("match-token list is empty".to_string()));
+        }
+        let boost: f64 = parts[3]
+            .parse()
+            .map_err(|_| at(format!("boost {:?} is not a number", parts[3])))?;
+        if !(boost > 0.0 && boost <= 1.0) {
+            return Err(at(format!("boost {boost} outside (0.0, 1.0]")));
+        }
+        rules.push(DomainRule {
+            name: parts[0].to_string(),
+            keywords,
+            match_tokens,
+            boost,
+        });
+    }
+    Ok(rules)
+}
+
+/// Load a rule set from `path`. A missing file yields an empty rule set
+/// (graceful — same pattern as the optional tool registry DB); malformed
+/// content errors with line numbers.
+pub fn load_rules(path: &std::path::Path) -> Result<Vec<DomainRule>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_rules(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,5 +402,66 @@ mod tests {
             .unwrap();
         assert_eq!(sel.activate, vec!["skill:db-tools".to_string()]);
         assert!(sel.rationale.starts_with("escalated"));
+    }
+
+    #[test]
+    fn parse_rules_handles_comments_blanks_and_lowercases() {
+        let text = "# curated domains\n\nrust-dev | Cargo, Rust | CARGO,graph,dependency | 0.25\n";
+        let rules = parse_rules(text).unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name, "rust-dev");
+        assert_eq!(
+            rules[0].keywords,
+            vec!["cargo".to_string(), "rust".to_string()]
+        );
+        assert_eq!(
+            rules[0].match_tokens,
+            vec![
+                "cargo".to_string(),
+                "graph".to_string(),
+                "dependency".to_string()
+            ]
+        );
+        assert!((rules[0].boost - 0.25).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn parse_errors_carry_line_numbers() {
+        let text = "# ok\nrust | a | b | 0.2\n\nbroken | only-two-fields\n";
+        let err = parse_rules(text).unwrap_err();
+        assert!(err.to_string().contains("line 4"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_rejects_bad_boosts_and_empty_lists() {
+        for bad in ["0", "-0.5", "1.5", "abc"] {
+            assert!(
+                parse_rules(&format!("r | k | m | {bad}")).is_err(),
+                "boost {bad} should fail"
+            );
+        }
+        assert!(parse_rules("r |  | m | 0.2").is_err()); // empty keywords
+        assert!(parse_rules("r | k | , | 0.2").is_err()); // empty match tokens
+        assert!(parse_rules(" | k | m | 0.2").is_err()); // empty name
+    }
+
+    #[test]
+    fn load_missing_file_is_empty() {
+        let rules = load_rules(std::path::Path::new("definitely/not/here.conf")).unwrap();
+        assert!(rules.is_empty());
+    }
+
+    #[test]
+    fn seed_rules_conf_parses() {
+        // The shipped seed file must always parse — guards curation edits.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../capability_picker/rules.conf");
+        if path.exists() {
+            let rules = load_rules(&path).unwrap();
+            assert!(!rules.is_empty(), "seed rule set should not be empty");
+            for r in &rules {
+                assert!(!r.keywords.is_empty() && !r.match_tokens.is_empty());
+            }
+        }
     }
 }

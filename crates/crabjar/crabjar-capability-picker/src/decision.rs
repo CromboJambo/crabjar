@@ -215,13 +215,21 @@ pub const DEFAULT_ESCALATION_THRESHOLD: f64 = 0.5;
 /// Build the standard selection strategy: [`TriggerMatcher`], optionally escalating
 /// weak matches through the in-process rules brain ([`JevBackend`] over
 /// [`InProcessRules`]). Single owner of the escalation wiring so CLI and MCP
-/// construct identical behavior (spec §10.3 decision (b)).
+/// construct identical behavior (spec §10.3 decision (b)). Curated `rules` are
+/// supplied by the caller from its config file — policy as data, not library
+/// opinion (spec §10.2 philosophy).
 #[must_use]
-pub fn default_strategy(matcher_threshold: f64, escalate: bool) -> Box<dyn SelectionStrategy> {
+pub fn default_strategy(
+    matcher_threshold: f64,
+    escalate: bool,
+    rules: &[crate::rules::DomainRule],
+) -> Box<dyn SelectionStrategy> {
     let matcher = TriggerMatcher::new(matcher_threshold);
     if escalate {
         Box::new(CompositeStrategy::new(matcher).with_escalation(
-            Arc::new(JevBackend::new(Arc::new(InProcessRules::default()))),
+            Arc::new(JevBackend::new(Arc::new(InProcessRules::new(
+                rules.to_vec(),
+            )))),
             DEFAULT_ESCALATION_THRESHOLD,
         ))
     } else {

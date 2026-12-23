@@ -7,11 +7,12 @@
 //! Selection is matcher-first with rules-brain escalation (§10.3 decision (b)):
 //! weak matches route through `default_strategy`'s composite so silence is a
 //! deliberate choice, not a matcher miss. The always-on core (§10.2) persists
-//! in the activation DB and is loaded into every picker construction.
+//! in the activation DB and is loaded into every picker construction. Rule-set
+//! config: `capability_picker/rules.conf` (policy as data; missing = empty).
 
 use crabjar_capability_picker::{
     ActivationStore, Capability, CapabilityKind, Picker, TaskContext, collect_all,
-    collect_skill_capabilities, default_strategy,
+    collect_skill_capabilities, default_strategy, load_rules,
 };
 use crabjar_lib::{CapabilityCommand, CoreAction};
 use serde_json::{Value, json};
@@ -27,6 +28,10 @@ const ACTIVATIONS_DB: &str = "capability_picker/activations.db";
 const SKILLS_DIR: &str = ".agents/skills";
 /// Default TriggerMatcher threshold (mirrors `TriggerMatcher::default`).
 const DEFAULT_THRESHOLD: f64 = 0.34;
+/// Curated domain-rule config relative to project root (policy as data, spec
+/// §10.2/§10.3). Missing file = empty rule set; malformed content errors with
+/// line numbers.
+const RULES_CONF: &str = "capability_picker/rules.conf";
 
 /// Resolve the skills directory: explicit override, or `<cwd>/.agents/skills`.
 fn resolve_skills_dir(override_dir: Option<&str>) -> PathBuf {
@@ -75,8 +80,10 @@ where
     let store = ActivationStore::new(&act_conn);
     store.init()?;
     let core = store.list_core()?;
+    let rules = load_rules(&root.join(RULES_CONF))?;
 
-    let picker = Picker::new(caps, store, default_strategy(threshold, escalate)).with_core(core);
+    let picker =
+        Picker::new(caps, store, default_strategy(threshold, escalate, &rules)).with_core(core);
     f(&picker, registry_available)
 }
 

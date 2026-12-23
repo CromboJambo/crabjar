@@ -32,6 +32,10 @@ pub enum PickerError {
     /// The capability is part of the always-on core and cannot be deactivated.
     #[error("capability is always-on core: {0}")]
     CoreCapability(String),
+
+    /// Rule-set config or policy file error (line-numbered where applicable).
+    #[error("config error: {0}")]
+    Config(String),
 }
 
 /// Convenience result alias for this crate.

@@ -14,7 +14,7 @@
 
 use crabjar_capability_picker::{
     ActivationStore, Capability, CapabilityKind, Picker, TaskContext, collect_all,
-    collect_skill_capabilities, default_strategy,
+    collect_skill_capabilities, default_strategy, load_rules,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -35,6 +35,10 @@ pub const DEFAULT_SESSION: &str = "default";
 pub const DEFAULT_THRESHOLD: f64 = 0.34;
 /// Default catalog listing limit.
 pub const DEFAULT_LIMIT: usize = 200;
+/// Curated domain-rule config relative to project root (policy as data, spec
+/// §10.2/§10.3). Missing file = empty rule set; malformed content errors with
+/// line numbers.
+pub const RULES_CONF: &str = "capability_picker/rules.conf";
 
 type BoxError = Box<dyn std::error::Error>;
 
@@ -90,8 +94,10 @@ where
     let store = ActivationStore::new(&act_conn);
     store.init()?;
     let core = store.list_core()?;
+    let rules = load_rules(&root.join(RULES_CONF))?;
 
-    let picker = Picker::new(caps, store, default_strategy(threshold, escalate)).with_core(core);
+    let picker =
+        Picker::new(caps, store, default_strategy(threshold, escalate, &rules)).with_core(core);
     f(&picker, registry_available)
 }
 
