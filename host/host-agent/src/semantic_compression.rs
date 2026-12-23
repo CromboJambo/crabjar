@@ -85,10 +85,11 @@ fn cluster_observations(observations: &[Observation]) -> Vec<Vec<usize>> {
             }
         }
 
-        if best_cluster.is_some() && best_similarity >= SIMILARITY_THRESHOLD {
-            clusters[best_cluster.unwrap()].push(i);
-        } else {
-            clusters.push(vec![i]);
+        match best_cluster {
+            Some(cluster_idx) if best_similarity >= SIMILARITY_THRESHOLD => {
+                clusters[cluster_idx].push(i);
+            }
+            _ => clusters.push(vec![i]),
         }
     }
 
