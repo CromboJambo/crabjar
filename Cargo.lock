@@ -2138,6 +2138,7 @@ dependencies = [
  "chrono",
  "clap",
  "clap_mangen",
+ "crabjar-capability-picker",
  "crabjar-clawhub-client",
  "crabjar-durable-objects",
  "crabjar-github-client",

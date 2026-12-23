@@ -17,6 +17,7 @@ use commands::workspace::handle_workspace_status;
 use serde_json::json;
 
 mod bitwarden;
+mod capability_cli;
 mod crabjar_config;
 mod doctor;
 mod dotfile_manager;
@@ -27,6 +28,7 @@ mod tool_registry_cli;
 
 use bitwarden::commands::handle_bitwarden_command;
 mod commands;
+use capability_cli::handle_capability_command;
 use crabjar_lib::{
     ApprovalCommand, BitwardenCommand, Cli, CliCommand, DoctorCommand, KnowledgeCommand,
     WorkspaceCommand,
@@ -124,6 +126,8 @@ async fn main() {
             .unwrap_or_else(|err| error_response(&err.to_string(), true)),
         Some(CliCommand::Tool { command }) => handle_tool_command(command)
             .await
+            .unwrap_or_else(|err| error_response(&err.to_string(), true)),
+        Some(CliCommand::Capability { command }) => handle_capability_command(command)
             .unwrap_or_else(|err| error_response(&err.to_string(), true)),
         Some(CliCommand::Mcp { command }) => handle_mcp_command(command)
             .await

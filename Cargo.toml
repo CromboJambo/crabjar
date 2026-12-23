@@ -293,6 +293,7 @@ crabjar-podman = { path = "crates/podman" }
 crabjar-ssh-bastion = { path = "crates/ssh-bastion", features = ["topology"] }
 crabjar-telemetry = { path = "crates/telemetry", features = ["otel"] }
 crabjar-tool-registry = { path = "crates/crabjar/tool_registry" }
+crabjar-capability-picker = { path = "crates/crabjar/crabjar-capability-picker" }
 crabjar-terminal = { path = "crates/terminal" }
 crabjar-slow-friend = { path = "crates/slow-friend", package = "slow-friend" }
 crabjar-skills = { path = "crates/crabjar/crabjar-skills" }

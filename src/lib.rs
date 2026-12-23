@@ -113,6 +113,12 @@ pub enum CliCommand {
         command: ToolCommand,
     },
 
+    /// Capability picker: toggle skills/tools on demand per session
+    Capability {
+        #[command(subcommand)]
+        command: CapabilityCommand,
+    },
+
     /// MCP client — connect to external MCP servers and call their tools
     Mcp {
         #[command(subcommand)]
@@ -406,6 +412,7 @@ pub enum SessionCommand {
 
 pub mod autonomy;
 pub mod celld_session;
+pub mod cli_capability_commands;
 pub mod cli_commands;
 pub mod cli_habitat_commands;
 pub mod cli_tool_commands;
@@ -414,6 +421,7 @@ pub mod feedback_integration;
 pub mod learning_loop;
 pub mod skill_instrumentation;
 
+pub use cli_capability_commands::CapabilityCommand;
 pub use cli_commands::*;
 
 pub mod bitwarden;
