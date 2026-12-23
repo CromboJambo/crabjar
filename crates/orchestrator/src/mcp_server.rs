@@ -344,7 +344,7 @@ impl OrchestratorMcpServer {
                     Err(_) => return false,
                 };
                 for r in &snapshot.completed_results {
-                    if let Some(id) = uuid::Uuid::parse_str(&r.action_id).ok() {
+                    if let Ok(id) = uuid::Uuid::parse_str(&r.action_id) {
                         let result = if r.success {
                             ExecutionResult::success(id, &r.output)
                         } else {

@@ -167,7 +167,6 @@ mod tests {
     }
 
     fn make_ctx() -> crate::tools::ToolContext {
-        use agent_context::Source;
         // Use a unique path per test to avoid concurrent test conflicts
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -209,7 +208,7 @@ mod tests {
         )
         .unwrap();
         drop(conn);
-        let store = agent_context::Store::open(String::from(path)).unwrap();
+        let store = agent_context::Store::open(path).unwrap();
         crate::tools::ToolContext {
             store: std::sync::Arc::new(std::sync::Mutex::new(store)),
             process_registry: std::sync::Arc::new(tokio::sync::Mutex::new(

@@ -241,10 +241,10 @@ impl<'a> RustLexer<'a> {
                 self.advance();
             } else if c == 'e' || c == 'E' {
                 self.advance();
-                if let Some(sign) = self.peek() {
-                    if sign == '+' || sign == '-' {
-                        self.advance();
-                    }
+                if let Some(sign) = self.peek()
+                    && (sign == '+' || sign == '-')
+                {
+                    self.advance();
                 }
             } else {
                 break;
@@ -416,7 +416,7 @@ impl<'a> PythonLexer<'a> {
     fn starts_with(&self, s: &str) -> bool {
         self.source
             .get(self.pos..)
-            .map_or(false, |rest| rest.starts_with(s))
+            .is_some_and(|rest| rest.starts_with(s))
     }
 
     /// Skip whitespace and comments.
@@ -480,10 +480,10 @@ impl<'a> PythonLexer<'a> {
         for prefix in ["fr", "rf", "br", "rb", "f", "r", "b", "u"] {
             if rest.len() > prefix.len() && rest[..prefix.len()].eq_ignore_ascii_case(prefix) {
                 let after_prefix = &rest[prefix.len()..];
-                if let Some(q) = after_prefix.chars().next() {
-                    if q == '"' || q == '\'' {
-                        return true;
-                    }
+                if let Some(q) = after_prefix.chars().next()
+                    && (q == '"' || q == '\'')
+                {
+                    return true;
                 }
             }
         }
@@ -497,11 +497,11 @@ impl<'a> PythonLexer<'a> {
         for prefix in ["fr", "rf", "br", "rb", "f", "r", "b", "u"] {
             if rest.len() > prefix.len() && rest[..prefix.len()].eq_ignore_ascii_case(prefix) {
                 let after_prefix = &rest[prefix.len()..];
-                if let Some(q) = after_prefix.chars().next() {
-                    if q == '"' || q == '\'' {
-                        self.pos += prefix.len();
-                        break;
-                    }
+                if let Some(q) = after_prefix.chars().next()
+                    && (q == '"' || q == '\'')
+                {
+                    self.pos += prefix.len();
+                    break;
                 }
             }
         }
@@ -636,10 +636,10 @@ impl<'a> PythonLexer<'a> {
                     self.advance();
                 } else if (c == 'e' || c == 'E') && !is_complex {
                     self.advance();
-                    if let Some(sign) = self.peek() {
-                        if sign == '+' || sign == '-' {
-                            self.advance();
-                        }
+                    if let Some(sign) = self.peek()
+                        && (sign == '+' || sign == '-')
+                    {
+                        self.advance();
                     }
                 } else if c == 'j' || c == 'J' {
                     // Complex literal (e.g., 3j, 4.5j).

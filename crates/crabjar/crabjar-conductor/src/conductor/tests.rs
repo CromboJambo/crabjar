@@ -139,7 +139,7 @@ async fn annealing_upgrades_trust_level() {
     conductor.store.assign_task(&task.id, &worker.id).unwrap();
 
     // Complete the task — trust level should upgrade
-    let new_token = conductor
+    let _new_token = conductor
         .report_task_complete(&task.id, Some("success".to_string()))
         .unwrap();
 
@@ -392,11 +392,6 @@ async fn idle_decay_reduces_trust_level() {
 
 #[tokio::test]
 async fn api_returns_new_token_on_trust_change() {
-    use crate::api;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use serde_json::Value;
-
     let dir = tempdir().unwrap();
     let path = dir.path().join("test.db");
     let conductor =

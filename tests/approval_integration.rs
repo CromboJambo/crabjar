@@ -8,19 +8,19 @@ mod tests {
     #[test]
     fn test_impact_low_classification() {
         // Low impact: few users, standard service, config change
-        assert_eq!(5 < 10, true); // Would be low impact
+        assert!(5 < 10); // Would be low impact
     }
 
     #[test]
     fn test_impact_medium_classification() {
         // Medium impact: moderate users
-        assert_eq!(50 >= 10 && 50 <= 100, true); // Would be medium impact
+        assert!(50 >= 10 && 50 <= 100); // Would be medium impact
     }
 
     #[test]
     fn test_impact_high_classification() {
         // High impact: many users
-        assert_eq!(200 > 100, true); // Would be high impact
+        assert!(200 > 100); // Would be high impact
     }
 
     // Approval Queue Tests (logic verification)
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn test_approval_queue_list_pending() {
-        let mut queue = vec!["change-1", "change-2"];
+        let queue = ["change-1", "change-2"];
         assert_eq!(queue.len(), 2);
     }
 

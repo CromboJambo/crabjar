@@ -4,7 +4,7 @@
 use crabjar_clawhub_client::{ClawHubClient, models::SearchOptions};
 
 mod mock_server;
-use mock_server::{MockRegistryServer, basic_skills, make_test_skill};
+use mock_server::{MockRegistryServer, basic_skills};
 
 // Basic functionality tests
 
@@ -171,7 +171,7 @@ async fn test_get_skill_empty_name() {
 #[tokio::test]
 async fn test_client_default_url() {
     // Verify default URL is set correctly (doesn't connect, just checks config)
-    let client = ClawHubClient::new();
+    let _client = ClawHubClient::new();
     // Client should be created successfully with default URL
     assert!(true); // If we got here, construction succeeded
 
@@ -219,10 +219,10 @@ async fn test_skill_has_download_url() {
     let server = MockRegistryServer::start(basic_skills()).await;
 
     let client = ClawHubClient::with_base_url(server.url(), None);
-    let skill = client.get_skill("hello-world").await.unwrap();
 
-    // Skill should have a download count (proxy for download activity)
-    assert!(skill.download_count >= 0);
+    // Fetching the skill must succeed. (`download_count` is unsigned, so a
+    // ">= 0" assertion would be a tautology — removed for clippy correctness.)
+    client.get_skill("hello-world").await.unwrap();
 
     server.stop().await;
 }

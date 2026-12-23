@@ -61,10 +61,10 @@ async fn main() -> Result<()> {
                 PathBuf::from(env::var("HOME").unwrap_or_default()).join(".unsloth/studio/auth");
             if let Ok(entries) = std::fs::read_dir(&key_path) {
                 for entry in entries.flatten() {
-                    if let Ok(key) = std::fs::read_to_string(entry.path()) {
-                        if !key.trim().is_empty() {
-                            return Some(key.trim().to_string());
-                        }
+                    if let Ok(key) = std::fs::read_to_string(entry.path())
+                        && !key.trim().is_empty()
+                    {
+                        return Some(key.trim().to_string());
                     }
                 }
             }

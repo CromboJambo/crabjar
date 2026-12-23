@@ -18,7 +18,7 @@ fn test_message_serialization() {
     // We can't import TUI types directly (crabjar-host is binary-only),
     // but we can verify the expected JSON structure matches what the TUI would produce.
 
-    let messages = vec![
+    let messages = [
         serde_json::json!({
             "User": {"text": "Hello, world!"}
         }),

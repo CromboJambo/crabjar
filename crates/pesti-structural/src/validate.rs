@@ -193,7 +193,7 @@ fn check_left_recursion(grammar: &StructuralGrammar, result: &mut ValidationResu
     }
 
     // For each rule, check if it can reach itself through the first-position graph
-    for (nt, _) in &grammar.productions {
+    for nt in grammar.productions.keys() {
         if reaches_self(&first_graph, &nt.0) {
             result.add_error(ValidationError::LeftRecursion { nt: nt.0.clone() });
         }
@@ -353,10 +353,10 @@ fn resolve_first_terminals(expr: &Expr, grammar: &StructuralGrammar, out: &mut V
                 match rule_expr {
                     Expr::Terminal(tk) => out.push(tk.clone()),
                     Expr::Sequence(items) => {
-                        if let Some(first) = items.first() {
-                            if let Expr::Terminal(tk) = first {
-                                out.push(tk.clone());
-                            }
+                        if let Some(first) = items.first()
+                            && let Expr::Terminal(tk) = first
+                        {
+                            out.push(tk.clone());
                         }
                     }
                     _ => {}

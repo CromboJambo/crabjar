@@ -219,7 +219,7 @@ fn extract_json_array(text: &str) -> Result<String> {
                 0
             };
             let candidate = &inner[json_start..];
-            if let Ok(_) = serde_json::from_str::<serde_json::Value>(candidate) {
+            if serde_json::from_str::<serde_json::Value>(candidate).is_ok() {
                 return Ok(candidate.to_string());
             }
         }
@@ -230,7 +230,7 @@ fn extract_json_array(text: &str) -> Result<String> {
         && let Some(end) = text.rfind(']')
     {
         let candidate = &text[start..=end];
-        if let Ok(_) = serde_json::from_str::<serde_json::Value>(candidate) {
+        if serde_json::from_str::<serde_json::Value>(candidate).is_ok() {
             return Ok(candidate.to_string());
         }
     }

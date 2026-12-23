@@ -199,7 +199,7 @@ impl<'a> PegEvaluator<'a> {
                 Ok((node, new_pos)) => {
                     if new_pos > pos {
                         // Successfully recovered an item. Append it to the tree.
-                        self.append_to_repeat(&mut result.tree.as_mut().unwrap(), node);
+                        self.append_to_repeat(result.tree.as_mut().unwrap(), node);
                         result.consumed = new_pos.max(result.consumed);
                         pos = new_pos;
                         recovered_count += 1;
@@ -236,12 +236,11 @@ impl<'a> PegEvaluator<'a> {
             .productions
             .get(&Nonterminal(start_name.to_string()))?;
         // Module = { item: Item* } — look for a Capture containing a Repeat of a Nonterminal
-        if let Expr::Capture(_, inner) = start_expr {
-            if let Expr::Repeat(nt_ref) = inner.as_ref() {
-                if let Expr::Nonterminal(name) = nt_ref.as_ref() {
-                    return Some(name.0.clone());
-                }
-            }
+        if let Expr::Capture(_, inner) = start_expr
+            && let Expr::Repeat(nt_ref) = inner.as_ref()
+            && let Expr::Nonterminal(name) = nt_ref.as_ref()
+        {
+            return Some(name.0.clone());
         }
         None
     }

@@ -105,10 +105,10 @@ async fn main() -> Result<()> {
             other => other.to_string(),
         };
         println!("{seen:>2} {t:<8} #{id:<3} {detail}");
-        if let Some(max) = max_events {
-            if seen >= max {
-                break;
-            }
+        if let Some(max) = max_events
+            && seen >= max
+        {
+            break;
         }
     }
 

@@ -23,7 +23,7 @@ fn main() {
 
     // Test 3: Log compression
     let logs = "[ERROR] Critical\n[WARN] Warning\n[INFO] Info line";
-    let result = compress_tool_result(
+    let _result = compress_tool_result(
         logs,
         &CompressionConfig {
             min_tokens: 0,

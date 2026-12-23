@@ -227,7 +227,7 @@ impl McpPool {
 
         // Register tools with server prefix to avoid collisions
         for tool in &tools {
-            let prefixed_name = format!("{}_{}", self.sanitize_name(&name), tool.name.to_string());
+            let prefixed_name = format!("{}_{}", self.sanitize_name(&name), tool.name);
             self.tool_registry
                 .insert(prefixed_name, (name.clone(), tool.name.to_string()));
         }
@@ -545,14 +545,14 @@ pub fn validate_args_against_schema(
     };
 
     // Check required fields
-    if let Some(required) = input_schema.get("required") {
-        if let Some(required_arr) = required.as_array() {
-            for req_val in required_arr {
-                if let Some(req_field) = req_val.as_str() {
-                    if !args_obj.contains_key(req_field) {
-                        errors.push(format!("missing required field '{}'", req_field));
-                    }
-                }
+    if let Some(required) = input_schema.get("required")
+        && let Some(required_arr) = required.as_array()
+    {
+        for req_val in required_arr {
+            if let Some(req_field) = req_val.as_str()
+                && !args_obj.contains_key(req_field)
+            {
+                errors.push(format!("missing required field '{}'", req_field));
             }
         }
     }
@@ -560,24 +560,24 @@ pub fn validate_args_against_schema(
     // Check types of provided fields against schema properties
     if let Some(properties) = input_schema.get("properties").and_then(|v| v.as_object()) {
         for (field_name, field_value) in args_obj.iter() {
-            if let Some(prop_schema) = properties.get(field_name) {
-                if let Some(expected_type) = prop_schema.get("type").and_then(|t| t.as_str()) {
-                    let actual_type_ok = match expected_type {
-                        "string" => field_value.is_string(),
-                        "number" | "integer" => field_value.is_number(),
-                        "boolean" => field_value.is_boolean(),
-                        "array" => field_value.is_array(),
-                        "object" => field_value.is_object(),
-                        _ => true, // Unknown type in schema; skip validation
-                    };
-                    if !actual_type_ok {
-                        errors.push(format!(
-                            "field '{}' expected type '{}', got {}",
-                            field_name,
-                            expected_type,
-                            json_type_name(field_value)
-                        ));
-                    }
+            if let Some(prop_schema) = properties.get(field_name)
+                && let Some(expected_type) = prop_schema.get("type").and_then(|t| t.as_str())
+            {
+                let actual_type_ok = match expected_type {
+                    "string" => field_value.is_string(),
+                    "number" | "integer" => field_value.is_number(),
+                    "boolean" => field_value.is_boolean(),
+                    "array" => field_value.is_array(),
+                    "object" => field_value.is_object(),
+                    _ => true, // Unknown type in schema; skip validation
+                };
+                if !actual_type_ok {
+                    errors.push(format!(
+                        "field '{}' expected type '{}', got {}",
+                        field_name,
+                        expected_type,
+                        json_type_name(field_value)
+                    ));
                 }
             }
         }
@@ -877,7 +877,7 @@ impl McpDiscoveryDaemon {
         // Update registry: remove stale entries, add new ones
         pool.tool_registry.retain(|_, (s, _)| s != server_name);
         for tool in &new_tools {
-            let prefixed_name = format!("{}_{}", sanitized_server, tool.name.to_string());
+            let prefixed_name = format!("{}_{}", sanitized_server, tool.name);
             pool.tool_registry.insert(
                 prefixed_name,
                 (server_name.to_string(), tool.name.to_string()),

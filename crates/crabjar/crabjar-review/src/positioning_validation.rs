@@ -55,13 +55,13 @@ pub fn validate_position(
 /// Validate severity assignment based on finding type.
 #[must_use]
 pub fn validate_severity(finding_type: &str, severity: &str) -> bool {
-    match (finding_type, severity) {
-        ("bug", "critical" | "major") => true,
-        ("style", "minor" | "nit") => true,
-        ("security", "critical" | "major" | "minor") => true,
-        ("performance", "minor" | "nit") => true,
-        _ => false,
-    }
+    matches!(
+        (finding_type, severity),
+        ("bug", "critical" | "major")
+            | ("style", "minor" | "nit")
+            | ("security", "critical" | "major" | "minor")
+            | ("performance", "minor" | "nit")
+    )
 }
 
 /// Validate that a finding is actionable (not vague).

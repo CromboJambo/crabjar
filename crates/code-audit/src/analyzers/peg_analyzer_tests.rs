@@ -64,7 +64,7 @@ mod tests {
             captures: HashMap::new(),
             children: Vec::new(),
         };
-        assert_eq!(estimate_depth(&[leaf.clone()]), 1);
+        assert_eq!(estimate_depth(std::slice::from_ref(&leaf)), 1);
 
         let nested = PegFeature {
             rule: "parent".to_string(),

@@ -339,10 +339,10 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App)
     while !app.should_quit {
         terminal.draw(|f| ui(f, app)).context("Failed to draw UI")?;
 
-        if event::poll(std::time::Duration::from_millis(100))? {
-            if let Event::Key(key) = event::read()? {
-                handle_key(app, key);
-            }
+        if event::poll(std::time::Duration::from_millis(100))?
+            && let Event::Key(key) = event::read()?
+        {
+            handle_key(app, key);
         }
     }
     Ok(())
@@ -376,10 +376,10 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) {
                 app.list_state.select(Some(i));
             }
             KeyCode::Char(' ') => {
-                if let Some(i) = app.list_state.selected() {
-                    if i < app.discovered.len() {
-                        app.discovered[i].selected = !app.discovered[i].selected;
-                    }
+                if let Some(i) = app.list_state.selected()
+                    && i < app.discovered.len()
+                {
+                    app.discovered[i].selected = !app.discovered[i].selected;
                 }
             }
             KeyCode::Enter => {

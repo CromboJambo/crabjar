@@ -210,7 +210,8 @@ impl StructuredAuxPlugin {
                     option.get("id").and_then(|v| v.as_str()),
                     option.get("description").and_then(|v| v.as_str()),
                 ) {
-                    criteria_map.insert(id.to_string(), serde_json::Value::String(desc.to_string()));
+                    criteria_map
+                        .insert(id.to_string(), serde_json::Value::String(desc.to_string()));
                 }
             }
         }

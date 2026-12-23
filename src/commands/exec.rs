@@ -401,5 +401,3 @@ pub async fn handle_exec(
         }
     }
 }
-
-use super::exec_mirror::mirror_pending_to_celld;

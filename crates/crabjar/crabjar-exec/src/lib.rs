@@ -14,11 +14,11 @@
 
 use anyhow::Result;
 use rhai::Engine;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use tracing::{info, warn};
+use tracing::info;
 
 mod bindings;
 mod error;
@@ -172,7 +172,7 @@ impl CodeExecutor {
             match json_args {
                 Ok(values) => func(&values)
                     .and_then(|v| serde_json::to_string(&v).map_err(|e| e.to_string()))
-                    .map_err(|e| format!("{}", e).into()),
+                    .map_err(|e| e.to_string().into()),
                 Err(e) => Err(format!("Invalid JSON argument: {}", e).into()),
             }
         };
@@ -188,6 +188,10 @@ impl CodeExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `json!` is used only in this test module — importing it here (rather than
+    // at crate root) keeps the lib target's unused-import lint quiet when
+    // compiled without cfg(test), which is what the autofix pass got wrong.
+    use serde_json::json;
 
     #[tokio::test]
     async fn test_basic_execution() {

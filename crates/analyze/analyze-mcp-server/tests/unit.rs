@@ -1,6 +1,6 @@
 // Unit tests for analyze-mcp-server tool handlers
 use std::env;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 

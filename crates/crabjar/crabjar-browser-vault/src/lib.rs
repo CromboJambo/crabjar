@@ -31,9 +31,8 @@ pub use error::{VaultError, VaultResult};
 
 use serde::{Deserialize, Serialize};
 use std::env;
-use std::path::PathBuf;
 use tokio::process::Command;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Default timeout for Bitwarden CLI operations in seconds.
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
@@ -234,11 +233,11 @@ impl BrowserVaultClient {
 
         // First try exact hostname match
         for item in &all_items {
-            if let Some(uri) = &item.uri {
-                if extract_hostname(uri) == extract_hostname(url) {
-                    info!(name = %item.name, url, "Found credential by URL match");
-                    return Ok(item.clone());
-                }
+            if let Some(uri) = &item.uri
+                && extract_hostname(uri) == extract_hostname(url)
+            {
+                info!(name = %item.name, url, "Found credential by URL match");
+                return Ok(item.clone());
             }
         }
 
@@ -283,7 +282,7 @@ impl BrowserVaultClient {
         special: bool,
     ) -> VaultResult<String> {
         let length_str = length.to_string();
-        let mut args = vec![
+        let args = vec![
             "generate",
             "--length",
             &length_str,

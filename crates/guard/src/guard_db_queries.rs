@@ -2,9 +2,7 @@ use rusqlite::params;
 
 use crate::action::{ActionRequest, ActionStatus};
 use crate::guard_db::{GuardDb, GuardDbError};
-use crate::guard_db_types::{
-    ActionTransition, TransitionError, TrustResolutionEntry, parse_status, validate_transition,
-};
+use crate::guard_db_types::{ActionTransition, TransitionError, parse_status, validate_transition};
 
 // -- Action request persistence --
 
@@ -19,6 +17,25 @@ pub(crate) type RawActionRow = (
     f64,            // confidence (stored as REAL in DB)
     String,         // status (raw string — parsed outside closure)
     Option<String>, // gate_result
+    i64,            // requested_at
+    Option<i64>,    // resolved_at
+);
+
+/// Raw row shape for the validated rehydration read: same columns as
+/// [`RawActionRow`], but `gate_result` is fetched as a plain String and the
+/// empty-means-None conversion happens after the query (see
+/// `read_action_request_validated_on_conn`). Factored out to keep the
+/// query-site annotation readable (and `clippy::type_complexity` quiet).
+pub(crate) type RawValidatedActionRow = (
+    String,         // id
+    Option<String>, // source_event_id
+    Option<String>, // source_node_id
+    String,         // action_type
+    String,         // payload
+    u32,            // trust_layer
+    f64,            // confidence (stored as REAL in DB)
+    String,         // status (raw string — parsed outside closure)
+    String,         // gate_result (raw; empty string means None)
     i64,            // requested_at
     Option<i64>,    // resolved_at
 );
@@ -267,19 +284,7 @@ impl GuardDb {
     ) -> Result<(ActionRequest, Vec<ActionTransition>), GuardDbError> {
         // Read the action row as raw values first, then parse outside the closure
         // so we can return proper GuardDbErrors instead of trying to construct rusqlite errors.
-        let row_data: (
-            String,   // id
-            Option<String>, // source_event_id
-            Option<String>, // source_node_id
-            String,   // action_type
-            String,   // payload
-            u32,      // trust_layer
-            f64,      // confidence (REAL in DB)
-            String,   // status
-            String,   // gate_result
-            i64,      // requested_at
-            Option<i64>, // resolved_at
-        ) = conn
+        let row_data: RawValidatedActionRow = conn
             .query_row(
                 "SELECT id, source_event_id, source_node_id, action_type, payload, trust_layer, \
                  confidence, status, gate_result, requested_at, resolved_at FROM action_requests WHERE id = ?1",

@@ -22,7 +22,7 @@ pub async fn handle(args: &[String], _ctx: &super::ToolContext) -> Result<String
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+
     use crabjar_memory::{MemoryTool, MemoryToolInput};
     use tempfile::tempdir;
 

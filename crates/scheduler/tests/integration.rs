@@ -24,7 +24,7 @@ async fn full_pipeline() {
     });
 
     // 3. Watcher evaluates — observation only, no action yet
-    let mut observers = vec![observer];
+    let mut observers = [observer];
     let events = observers
         .iter_mut()
         .filter_map(|w| w.evaluate())

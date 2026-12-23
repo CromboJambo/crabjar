@@ -36,8 +36,15 @@ impl StructuredAuxPlugin {
             "policy": policy
         });
 
-        let result = self.decide_from_criteria("approval-decision", context).await?;
-        let verdict = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or("needs_review"));
+        let result = self
+            .decide_from_criteria("approval-decision", context)
+            .await?;
+        let verdict = clean_answer(
+            result
+                .get("answer")
+                .and_then(|v| v.as_str())
+                .unwrap_or("needs_review"),
+        );
 
         Ok(ToolResult {
             stdout: format!("{{\"verdict\":\"{}\"}}", verdict),
@@ -59,7 +66,10 @@ impl StructuredAuxPlugin {
         if let Some(tool_list) = args.get("tools").and_then(|v| v.as_array()) {
             for tool in tool_list {
                 if let Some(name) = tool.get("name").and_then(|n| n.as_str()) {
-                    let desc = tool.get("description").and_then(|d| d.as_str()).map(|s| s.to_string());
+                    let desc = tool
+                        .get("description")
+                        .and_then(|d| d.as_str())
+                        .map(|s| s.to_string());
                     options.push((name.to_string(), desc));
                 }
             }
@@ -101,8 +111,15 @@ impl StructuredAuxPlugin {
             "context": context
         });
 
-        let result = self.decide_from_criteria("risk-assessment", decision_context).await?;
-        let risk = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or("medium"));
+        let result = self
+            .decide_from_criteria("risk-assessment", decision_context)
+            .await?;
+        let risk = clean_answer(
+            result
+                .get("answer")
+                .and_then(|v| v.as_str())
+                .unwrap_or("medium"),
+        );
 
         Ok(ToolResult {
             stdout: format!("{{\"risk_level\":\"{}\"}}", risk),
@@ -123,7 +140,10 @@ impl StructuredAuxPlugin {
         if let Some(task_list) = tasks_value.and_then(|v| v.as_array()) {
             for task in task_list {
                 if let Some(name) = task.get("name").and_then(|n| n.as_str()) {
-                    let desc = task.get("description").and_then(|d| d.as_str()).map(|s| s.to_string());
+                    let desc = task
+                        .get("description")
+                        .and_then(|d| d.as_str())
+                        .map(|s| s.to_string());
                     options.push((name.to_string(), desc));
                 }
             }
@@ -165,8 +185,15 @@ impl StructuredAuxPlugin {
             "attempts_made": attempts
         });
 
-        let result = self.decide_from_criteria("retry-decision", decision_context).await?;
-        let decision = clean_answer(result.get("answer").and_then(|v| v.as_str()).unwrap_or("give_up"));
+        let result = self
+            .decide_from_criteria("retry-decision", decision_context)
+            .await?;
+        let decision = clean_answer(
+            result
+                .get("answer")
+                .and_then(|v| v.as_str())
+                .unwrap_or("give_up"),
+        );
 
         Ok(ToolResult {
             stdout: format!("{{\"decision\":\"{}\"}}", decision),
@@ -187,7 +214,10 @@ impl StructuredAuxPlugin {
         if let Some(resource_list) = args.get("resources").and_then(|v| v.as_array()) {
             for resource in resource_list {
                 if let Some(name) = resource.get("name").and_then(|n| n.as_str()) {
-                    let desc = resource.get("description").and_then(|d| d.as_str()).map(|s| s.to_string());
+                    let desc = resource
+                        .get("description")
+                        .and_then(|d| d.as_str())
+                        .map(|s| s.to_string());
                     options.push((name.to_string(), desc));
                 }
             }

@@ -236,7 +236,7 @@ fn arbitrary_reason_text_is_not_provenance() {
     ];
 
     let output = run_crabjar_in(temp.path(), &args);
-    let body = json_stdout(&output);
+    let _body = json_stdout(&output);
 
     // The command should execute (we create a real action request first now).
     // What matters is that the arbitrary reason string is NOT used as source_event_id
@@ -274,7 +274,7 @@ fn arbitrary_reason_text_is_not_provenance() {
     // source_event_id should be a UUID (our generated action_request_id), not the arbitrary reason
     let source_str = source_event_id.as_deref().unwrap_or("");
     assert!(
-        source_str != &arbitrary_reason,
+        source_str != arbitrary_reason,
         "Arbitrary reason text was used as source_event_id — provenance validation broken"
     );
 

@@ -173,7 +173,7 @@ mod tests {
         let (store, _dir) = test_store();
 
         // Create a deployment that completed 10 days ago
-        let old_dep_id = "dep-old";
+        let _old_dep_id = "dep-old";
         let task_spec = serde_json::json!({"id": "old-task"});
         let old_dep = store
             .create_deployment("test-supervisor".to_string(), task_spec)

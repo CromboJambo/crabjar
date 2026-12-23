@@ -75,19 +75,16 @@ impl CdpClient {
                     msg = reader.next() => {
                         match msg {
                             Some(Ok(WsMessage::Text(text))) => {
-                                if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                                    if let Some(method) = value.get("method").and_then(|m| m.as_str()) {
-                                        if method == "Target.attachedToTarget" {
-                                            if let Some(sid) = value
+                                if let Ok(value) = serde_json::from_str::<Value>(&text)
+                                    && let Some(method) = value.get("method").and_then(|m| m.as_str())
+                                        && method == "Target.attachedToTarget"
+                                            && let Some(sid) = value
                                                 .get("params")
                                                 .and_then(|p| p.get("sessionId"))
                                                 .and_then(|s| s.as_str())
                                             {
                                                 break Ok::<String, anyhow::Error>(sid.to_string());
                                             }
-                                        }
-                                    }
-                                }
                             }
                             Some(Ok(WsMessage::Close(_))) => {
                                 return Err(anyhow::anyhow!("CDP connection closed during init"));
@@ -167,16 +164,15 @@ impl CdpClient {
                     Ok(WsMessage::Text(text)) => {
                         if let Ok(value) = serde_json::from_str::<Value>(&text) {
                             // Response to a pending request
-                            if let Some(id) = value.get("id").and_then(|v| v.as_u64()) {
-                                if let Some(tx) = pending.lock().await.remove(&id) {
-                                    if let Some(error) = value.get("error") {
-                                        let _ =
-                                            tx.send(Err(anyhow::anyhow!("CDP error: {}", error)));
-                                    } else {
-                                        let result =
-                                            value.get("result").cloned().unwrap_or(Value::Null);
-                                        let _ = tx.send(Ok(result));
-                                    }
+                            if let Some(id) = value.get("id").and_then(|v| v.as_u64())
+                                && let Some(tx) = pending.lock().await.remove(&id)
+                            {
+                                if let Some(error) = value.get("error") {
+                                    let _ = tx.send(Err(anyhow::anyhow!("CDP error: {}", error)));
+                                } else {
+                                    let result =
+                                        value.get("result").cloned().unwrap_or(Value::Null);
+                                    let _ = tx.send(Ok(result));
                                 }
                             }
                             // Server-pushed event

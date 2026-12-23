@@ -161,10 +161,10 @@ fn test_project_annotations() {
     let projected = project_annotations(tokens, &anns);
 
     assert_eq!(projected.len(), 3);
-    for (tok, tag) in &projected {
+    for (tok, _tag) in &projected {
         assert!(*tok > 0);
-        // Tags should be valid u8 values
-        assert!(tag.value <= 255);
+        // `_tag.value` is a u8 — the type system already guarantees the valid
+        // range, so an upper-bound assertion here would be a tautology.
     }
 }
 

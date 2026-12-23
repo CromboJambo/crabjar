@@ -11,7 +11,7 @@ async fn test_promotion_api_workflow() {
     let conductor = Arc::new(std::sync::Mutex::new(Conductor::new(config).unwrap()));
 
     // Register a worker
-    let mut c = conductor.lock().unwrap();
+    let c = conductor.lock().unwrap();
     c.register_worker(
         "test-worker-1".to_string(),
         vec!["shell".to_string()],

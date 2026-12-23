@@ -49,7 +49,7 @@ fn make_function_target(
 }
 
 /// Benchmark a single condition evaluation across many targets.
-fn benchmark_condition(name: &str, condition: &str, targets: &[EvaluationTarget]) -> Duration {
+fn benchmark_condition(_name: &str, condition: &str, targets: &[EvaluationTarget]) -> Duration {
     let start = Instant::now();
 
     for target in targets {
@@ -162,8 +162,7 @@ fn main() {
     println!();
 
     // Verify performance benefit
-    let fast_path_benefit =
-        avg_simple_ns < (embedding_fallback_ms as u64) * NUM_TARGETS as u64 * 1_000_000;
+    let fast_path_benefit = avg_simple_ns < embedding_fallback_ms * NUM_TARGETS as u64 * 1_000_000;
     println!("Verification:");
     if fast_path_benefit {
         println!(

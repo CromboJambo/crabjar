@@ -27,6 +27,14 @@
 //! assert!(result.valid);
 //! ```
 
+// Vendored from github.com/CromboJambo/pesti — a synced copy for CI
+// self-containment, not developed here. Dead code in the vendored API surface
+// is expected (sibling pesti crates that consume it aren't all vendored);
+// tracked upstream. Exempted so the workspace `-D warnings` gate stays
+// focused on first-party code — cargo forbids per-package lint overrides
+// alongside `lints.workspace = true`, hence a source attribute.
+#![allow(dead_code)]
+
 pub mod evaluator;
 pub mod expr;
 pub mod grammar;

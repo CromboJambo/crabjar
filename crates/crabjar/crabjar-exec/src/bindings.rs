@@ -3,7 +3,7 @@
 //! Registers crabjar tools as callable functions within scripts.
 
 use crate::ExecutionContext;
-use crate::error::{ExecError, ExecResult};
+use crate::error::ExecError;
 use rhai::{Engine, EvalAltResult};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -209,22 +209,22 @@ fn search_dir(
         let path = entry.path();
 
         // Skip hidden directories and target/
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with('.') || name == "target" {
-                continue;
-            }
+        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && (name.starts_with('.') || name == "target")
+        {
+            continue;
         }
 
         if path.is_dir() {
             search_dir(&path, pattern, file_glob, limit, matches)?;
         } else if path.is_file() {
             // Check file glob filter
-            if !file_glob.is_empty() {
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    let expected = file_glob.trim_start_matches('*');
-                    if !ext.contains(expected) {
-                        continue;
-                    }
+            if !file_glob.is_empty()
+                && let Some(ext) = path.extension().and_then(|e| e.to_str())
+            {
+                let expected = file_glob.trim_start_matches('*');
+                if !ext.contains(expected) {
+                    continue;
                 }
             }
 

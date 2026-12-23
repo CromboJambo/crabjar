@@ -285,14 +285,14 @@ impl OpenHumanEngine {
 
             // Record error in telemetry
             if let Some(telemetry) = &self.telemetry {
-                telemetry.record_error(&turn_id, &stderr.trim());
+                telemetry.record_error(&turn_id, stderr.trim());
             }
 
             // Record failure in guard
-            if let Some(guard) = &self.guard {
-                if let Some(thread_id) = &input.thread_id {
-                    guard.record_turn_failure(thread_id);
-                }
+            if let Some(guard) = &self.guard
+                && let Some(thread_id) = &input.thread_id
+            {
+                guard.record_turn_failure(thread_id);
             }
 
             return Err(EngineError::Runtime(format!(
@@ -356,10 +356,10 @@ impl OpenHumanEngine {
         }
 
         // Record success in guard (for annealing)
-        if let Some(guard) = &self.guard {
-            if let Some(thread_id) = &input.thread_id {
-                guard.record_turn_success(thread_id);
-            }
+        if let Some(guard) = &self.guard
+            && let Some(thread_id) = &input.thread_id
+        {
+            guard.record_turn_success(thread_id);
         }
 
         info!(

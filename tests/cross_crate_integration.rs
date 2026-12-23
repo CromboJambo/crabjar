@@ -120,7 +120,7 @@ async fn event_bus_publish_subscribe() {
 /// CRATE-INTEG-004: Actions in one scope cannot affect another scope's state.
 #[test]
 fn scope_isolation_across_crates() {
-    use crabjar_guard::{ExecutionGate, GateContext, GateResult, GuardDb, Scope, TrustScore};
+    use crabjar_guard::{ExecutionGate, GateContext, GuardDb, Scope, TrustScore};
 
     let temp = tempfile::tempdir().unwrap();
     let db_path = temp.path().join("guard.db");

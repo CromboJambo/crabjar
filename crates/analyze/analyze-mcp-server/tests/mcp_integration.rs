@@ -1,12 +1,14 @@
 // Integration tests: spawn analyze-mcp-server, send JSON-RPC over stdin, verify responses.
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
 fn run_server_with_requests(requests: &[&str]) -> String {
-    // Use the built binary directly for faster test execution
-    let abs_server_path = "/home/crombo/projects/active/crabjar/target/debug/analyze-mcp";
+    // CARGO_BIN_EXE_<bin> is injected by cargo for integration tests of the
+    // package owning the bin target — the binary is built automatically and
+    // the path is portable across machines and CI (no hardcoded absolute paths).
+    let abs_server_path = env!("CARGO_BIN_EXE_analyze-mcp");
 
     let mut child = Command::new(abs_server_path)
         .stdin(Stdio::piped())

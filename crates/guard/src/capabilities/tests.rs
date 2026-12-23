@@ -2,9 +2,9 @@
 
 use crate::capabilities::enforcer::CapabilityError;
 use crate::capabilities::{
-    AccessMode, ActionGrant, CapabilityEnforcer, CapabilityScope, CapabilitySet, DataGrant,
-    DataSourceId, GrantOrigin, InMemoryCapabilityEnforcer, NetworkGrant, ParameterConstraints,
-    Precondition, RateLimit, SideEffect, ToolGrant, ToolId, WorkerId,
+    AccessMode, ActionGrant, CapabilityScope, CapabilitySet, DataGrant, DataSourceId, GrantOrigin,
+    InMemoryCapabilityEnforcer, NetworkGrant, ParameterConstraints, Precondition, RateLimit,
+    SideEffect, ToolGrant, ToolId, WorkerId,
 };
 
 fn test_enforcer() -> InMemoryCapabilityEnforcer {
@@ -58,7 +58,6 @@ fn test_capability_set_with_tool() {
 
 #[test]
 fn test_capability_set_with_data_source() {
-    let origin = GrantOrigin::new("supervisor", "task-1");
     let scope = CapabilityScope::new().with_paths(["/data/*"]);
     let set = CapabilitySet::new("worker-1").with_data_source(DataGrant::new(
         "db-main",
@@ -229,7 +228,6 @@ fn test_enforcer_check_action() {
 #[test]
 fn test_enforcer_check_data_access() {
     let enforcer = test_enforcer();
-    let origin = GrantOrigin::new("supervisor", "task-1");
     let scope = CapabilityScope::new().with_paths(["/data/*"]);
     let set = CapabilitySet::new("worker-1").with_data_source(DataGrant::new(
         "db-main",
@@ -275,7 +273,6 @@ fn test_enforcer_visible_tools() {
 #[test]
 fn test_enforcer_visible_sources() {
     let enforcer = test_enforcer();
-    let origin = GrantOrigin::new("supervisor", "task-1");
     let scope = CapabilityScope::new().with_paths(["/data/*"]);
     let set = CapabilitySet::new("worker-1").with_data_source(DataGrant::new(
         "db-main",

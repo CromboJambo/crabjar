@@ -9,10 +9,9 @@
 //! Run with: cargo test --test orchestrator_memory_stress --release
 //! For leak detection: valgrind --leak-check=full --show-leak-kinds=all -- ./target/release/deps/orchestrator_memory_stress-*
 
-use crabjar_guard::{ExecutionGate, GateContext, GuardDb, Scope, TrustScore};
+use crabjar_guard::{ExecutionGate, GateContext, GuardDb, TrustScore};
 use crabjar_telemetry::flight_recorder::FlightRecorder;
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 fn get_process_rss_kb() -> Option<u64> {
     // Read /proc/self/status for RSS (Resident Set Size)
@@ -102,7 +101,7 @@ fn stress_telemetry_writes_sustained() {
 
     for i in 0..iterations {
         recorder
-            .checkpoint_before(&format!("stress_hash_{}", i), i as i32)
+            .checkpoint_before(&format!("stress_hash_{}", i), i)
             .expect("checkpoint failed");
 
         if (i + 1) % 100 == 0 {
@@ -203,7 +202,7 @@ fn stress_full_pipeline_sustained() {
 
         // Telemetry recording
         recorder
-            .checkpoint_before(&format!("pipeline_hash_{}", i), i as i32)
+            .checkpoint_before(&format!("pipeline_hash_{}", i), i)
             .expect("checkpoint failed");
 
         if (i + 1) % 50 == 0 {

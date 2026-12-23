@@ -946,7 +946,7 @@ impl SessionState {
     pub fn goal_description(&self) -> Option<&str> {
         match self {
             Self::Idle(s) => s.core.goal.as_ref().map(|g| g.summary.as_str()),
-            Self::Planning(p) => Some(&p.plan.goal_summary()),
+            Self::Planning(p) => Some(p.plan.goal_summary()),
             Self::Executing(e) => Some(&e.committed_plan.goal.summary),
             Self::Verifying(v) => v.core.goal.as_ref().map(|g| g.summary.as_str()),
             Self::Done(d) => d.core.goal.as_ref().map(|g| g.summary.as_str()),

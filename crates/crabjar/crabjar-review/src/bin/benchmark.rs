@@ -65,5 +65,6 @@ fn main() {
     }
 
     println!("Loaded {} benchmark PRs", prs.len());
-    run_all_benchmarks(&prs);
+    // Intentionally fire-and-forget: the report is the bin's stdout output.
+    let _ = run_all_benchmarks(&prs);
 }

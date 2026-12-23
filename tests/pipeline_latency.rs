@@ -13,7 +13,7 @@
 //! - full_pipeline_latency: ~12ms/op (dominated by telemetry DB write)
 //! - guard_db_open_latency: ~360ms/op (one-time cost, filesystem-bound)
 
-use crabjar_guard::{ExecutionGate, GateContext, GuardDb, Scope, TrustScore};
+use crabjar_guard::{ExecutionGate, GateContext, GuardDb, TrustScore};
 use crabjar_telemetry::flight_recorder::FlightRecorder;
 use std::time::Instant;
 
@@ -122,7 +122,7 @@ fn bench_telemetry_db_write_latency() {
     let start = Instant::now();
     for i in 0..iterations {
         recorder
-            .checkpoint_before(&format!("bench_hash_{}", i), i as i32)
+            .checkpoint_before(&format!("bench_hash_{}", i), i)
             .expect("checkpoint failed");
     }
     let elapsed = start.elapsed();
@@ -188,7 +188,7 @@ fn bench_full_pipeline_latency() {
 
         // Telemetry recording (DB write only)
         recorder
-            .checkpoint_before(&format!("bench_hash_{}", i), i as i32)
+            .checkpoint_before(&format!("bench_hash_{}", i), i)
             .expect("checkpoint failed");
     }
     let elapsed = start.elapsed();

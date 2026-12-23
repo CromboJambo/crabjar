@@ -184,7 +184,7 @@ fn main() {
 
 fn collect_rust_files(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_file() {
-        if path.extension().map_or(false, |e| e == "rs") {
+        if path.extension().is_some_and(|e| e == "rs") {
             out.push(path.to_path_buf());
         }
         return;
@@ -194,13 +194,13 @@ fn collect_rust_files(path: &Path, out: &mut Vec<PathBuf>) {
             let p = entry.path();
             if p.is_dir() {
                 // Skip target/ and .git/
-                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                    if name == "target" || name == ".git" {
-                        continue;
-                    }
+                if let Some(name) = p.file_name().and_then(|n| n.to_str())
+                    && (name == "target" || name == ".git")
+                {
+                    continue;
                 }
                 collect_rust_files(&p, out);
-            } else if p.extension().map_or(false, |e| e == "rs") {
+            } else if p.extension().is_some_and(|e| e == "rs") {
                 out.push(p);
             }
         }

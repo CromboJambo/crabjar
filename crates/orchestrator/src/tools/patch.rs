@@ -420,7 +420,7 @@ fn try_single_line_fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+
     use tempfile::TempDir;
 
     #[tokio::test]

@@ -38,9 +38,9 @@ mod tests {
     #[test]
     fn schedule_finds_available_worker() {
         let mut registry = WorkerRegistry::new();
-        let worker = registry.register("ftw3".to_string(), vec!["gpu:nvidia:3070ti".to_string()]);
+        let _worker = registry.register("ftw3".to_string(), vec!["gpu:nvidia:3070ti".to_string()]);
 
-        let mut scheduler = TaskScheduler::new(registry);
+        let _scheduler = TaskScheduler::new(registry);
 
         // This would assign a task to the available GPU worker
         // For now, just verify the scheduler can be created

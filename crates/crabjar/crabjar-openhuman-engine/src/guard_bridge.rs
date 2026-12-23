@@ -105,6 +105,12 @@ pub struct GuardSession {
     pub total_rejections: u64,
 }
 
+impl Default for GuardSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GuardSession {
     pub fn new() -> Self {
         Self {

@@ -114,7 +114,12 @@ async fn run(base_url: String) {
             }),
         )
         .await;
-    report("resource/inference-placement", &r, "jambo-gpu-5060ti", &mut failures);
+    report(
+        "resource/inference-placement",
+        &r,
+        "jambo-gpu-5060ti",
+        &mut failures,
+    );
 
     // 7. MCP tool selection (dynamic options)
     let r = plugin
@@ -175,12 +180,7 @@ fn report(
                 println!("PASS {} -> {}", name, stdout);
             } else {
                 *failures += 1;
-                println!(
-                    "FAIL {} -> got {:?}, expected {:?}",
-                    name,
-                    got,
-                    expected
-                );
+                println!("FAIL {} -> got {:?}, expected {:?}", name, got, expected);
             }
         }
         Err(e) => {

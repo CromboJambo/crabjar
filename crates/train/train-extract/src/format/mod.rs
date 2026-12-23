@@ -118,7 +118,7 @@ pub fn apply_weighting(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract_types::{Annotation, Chunk, KnowledgeEntry, LogEvent};
+    use crate::extract_types::{Annotation, KnowledgeEntry, LogEvent};
     use agent_context::KnowledgeKind;
 
     fn make_sample_data() -> ExtractedData {

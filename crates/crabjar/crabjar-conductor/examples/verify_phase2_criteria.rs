@@ -2,8 +2,6 @@
 //! Evaluates each criteria file against synthetic targets to confirm
 //! fast-path rules produce correct decisions.
 
-use std::collections::HashMap;
-
 // Import from conductor decision module (same crate)
 use crabjar_conductor::decision::condition::evaluate_condition;
 use crabjar_conductor::decision::structural::{SpanKind, build_target};

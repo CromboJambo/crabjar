@@ -112,14 +112,14 @@ fn main() {
 }
 
 fn print_tree_limited(node: &TreeNode, indent: usize, source: &str, budget: &mut usize) {
-    if *budget <= 0 {
+    if *budget == 0 {
         return;
     }
     *budget -= 1;
 
     let pad = "  ".repeat(indent);
     let text = node.span.text(source);
-    let display_text = truncate_char(&text, 40);
+    let display_text = truncate_char(text, 40);
 
     // Show captures inline.
     let capture_info: Vec<String> = node
@@ -148,7 +148,7 @@ fn print_tree_limited(node: &TreeNode, indent: usize, source: &str, budget: &mut
     }
     // Also show captures as part of the tree.
     for (name, capture) in &node.captures {
-        if *budget <= 0 {
+        if *budget == 0 {
             break;
         }
         let pad = "  ".repeat(indent + 1);
@@ -209,10 +209,10 @@ fn walk_for_features(
 fn extract_label(node: &TreeNode, fields: &[String]) -> String {
     let mut parts = Vec::new();
     for field in fields {
-        if let Some(text) = find_capture_text(node, field) {
-            if !text.is_empty() {
-                parts.push(text);
-            }
+        if let Some(text) = find_capture_text(node, field)
+            && !text.is_empty()
+        {
+            parts.push(text);
         }
     }
     if parts.is_empty() {
