@@ -70,13 +70,13 @@ The README gives the protocol shape but not the exact wire format. pi-swarm is N
 
 Board limits from pi-swarm README: `maxLen` 4000 chars, `minPostGapS` 5, `maxPosts` 40. Settings: `maxActiveTurns`, `budgetUsd`, `timeLimitMinutes`, `warnMinutes`, `finalMinutes`, `keepGoing`.
 
-### 2.3 Wake routing modes
+### 2.3 Wake routing modes — ✅ implemented (`board_router.rs`)
 
-- **mention**: `@mention` routes a wake to a specific member (the pi-swarm default).
-- **thread**: reply-in-thread routes (follow-up on a post).
-- **channel**: broadcast to all members.
+- **mention**: `@mention` routes a wake to a specific member (the pi-swarm default). Parsing: whitespace-delimited tokens starting with `@`, chars `[A-Za-z0-9_-]`; trailing sentence punctuation (`. , ; : ! ? )`) stripped so `@bob,` resolves; `email@host` does not parse. Mentioned names resolve against registered workers by name (id-first, then name); unresolved names still yield a wake target — board members need not be fleet workers.
+- **thread**: reply-in-thread routes to the sender of the most recent *other* message in the same thread (insertion order via `rowid` tiebreak). No `thread_id` → no wake.
+- **channel**: broadcast to all members who have posted to the swarm, excluding the poster. Membership bootstraps from board history (`distinct_senders`) — no membership table in Phase B.
 
-Maps to conductor's `assign_task` + heartbeat: a wake is an `assign_task` call that re-activates a stalled/waiting member.
+Maps to conductor's `assign_task` + heartbeat: a wake is an `assign_task` call that re-activates a stalled/waiting member. The router resolves *targets* only; the conductor layer decides the wake mechanism (explicit mode parameter — no inference, per explicit-over-implicit).
 
 ## §3 SQLite schema extension
 
@@ -108,9 +108,11 @@ This is append-only (mirrors riod ledger philosophy); status transitions are the
 - `read_board(run_id, limit)` → recent messages (mirrors `/swarm board`).
 - `swarm_wait(member)` → wait for a wake (mirrors pi-swarm's board wait).
 
-### 4.2 Role assignment
+### 4.2 Role assignment — scoping convention (Phase B)
 
 Maps to existing `TaskSpec`/`Task` assignment. coordinator/worker/verifier roles map to `TaskStatus` lifecycle. A coordinator task drives `Goal` decomposition; worker tasks are `Assigned`/`Running`; verifier tasks are `Completed` review.
+
+**Swarm scope ≡ goal scope:** a swarm run is identified by its goal (`swarm_id ≡ goal.id`). The swarm's work plan is `list_tasks_for_goal(swarm_id)`; board messages for the run are `read_board(swarm_id, ..)`. This keeps `board_messages` FK-free against `tasks` while preserving the join path. Sign-off gate: only `BoardRole::Verifier` passes `can_sign_off()` (§4.4).
 
 ### 4.3 Stall detection
 
@@ -125,14 +127,16 @@ Ends the run after verifier sign-off. Releases resources via riod (cross-repo: s
 ### Phase A: Board store + schema — ✅ LANDED
 
 1. ~~Add `board_messages` table to `StateStore` (SQLite migration).~~ Done (`state_store/mod.rs`).
-2. ~~Implement `post_message` / `read_board` / `swarm_wait` operations.~~ Done (`state_store/board.rs`: also `mark_stalled`, `mark_signed_off`, `active_message_count`; errors via `BoardError`). Note: `swarm_wait` is a poll (returns latest `signed_off` verifier message or `None`), not a blocking wait — blocking wake semantics belong to Phase B routing.
+2. ~~Implement `post_message` / `read_board` / `swarm_wait` operations.~~ Done (`state_store/board.rs`: also `mark_stalled`, `mark_signed_off`, `active_message_count`; errors via `BoardError`). Note: `swarm_wait` is a poll (returns latest `signed_off` verifier message or `None`), not a blocking wait — blocking semantics deferred (see Phase B notes).
 3. ~~Unit tests with `tempfile::tempdir()` fixtures~~ Done — 7 tests, all green.
 
-### Phase B: Role routing + wake
+### Phase B: Role routing + wake — ✅ LANDED
 
-1. Map coordinator/worker/verifier to `TaskSpec`/`Task` types.
-2. Implement @mention wake routing (mention/thread/channel modes).
-3. Integration test: coordinator assigns → worker wakes → posts to board.
+1. ~~Map coordinator/worker/verifier to `TaskSpec`/`Task` types.~~ Done via the swarm≡goal scoping convention (§4.2) + `BoardRole::can_sign_off()` gate.
+2. ~~Implement @mention wake routing (mention/thread/channel modes).~~ Done (`board_router.rs`: `WakeMode`, `WakeTarget`, `parse_mentions`, `BoardRouter::post_and_route`/`route`; store additions `thread_messages`, `distinct_senders`).
+3. ~~Integration test: coordinator assigns → worker wakes → posts to board.~~ Done — `integration_coordinator_assigns_worker_wakes_posts` walks goal→task→assign→mention wake→thread ack→complete→verifier sign-off→`swarm_wait`. 8 router tests green.
+
+Deferred from Phase B: HTTP API surface for board endpoints (library-level only so far); minPostGapS/maxPosts pacing enforcement; blocking `swarm_wait` semantics.
 
 ### Phase C: Stall detection + swarm_finish
 

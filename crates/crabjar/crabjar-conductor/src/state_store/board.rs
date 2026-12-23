@@ -48,6 +48,12 @@ impl BoardRole {
             _ => BoardRole::Worker,
         }
     }
+
+    /// Only the verifier may sign off a run (spec §4.4 `swarm_finish` gate).
+    #[must_use]
+    pub fn can_sign_off(self) -> bool {
+        matches!(self, BoardRole::Verifier)
+    }
 }
 
 /// Status of a board message: `active` (in-flight), `signed_off` (verifier approved), `stalled` (no heartbeat).
@@ -158,7 +164,7 @@ impl StateStore {
         limit: usize,
     ) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC LIMIT ?",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
         )?;
         let rows = stmt.query_map(params![swarm_id, limit], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
@@ -169,7 +175,7 @@ impl StateStore {
     pub fn swarm_wait(&self, swarm_id: &str) -> Result<Option<BoardMessage>, BoardError> {
         self.db
             .query_row(
-                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC LIMIT 1",
+                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
                 params![swarm_id],
                 row_to_board_message,
             )
@@ -203,6 +209,28 @@ impl StateStore {
             |r| r.get(0),
         )?;
         Ok(count)
+    }
+
+    /// All messages in a thread, oldest first (thread-mode wake routing).
+    pub fn thread_messages(
+        &self,
+        swarm_id: &str,
+        thread_id: &str,
+    ) -> Result<Vec<BoardMessage>, BoardError> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? AND thread_id = ? ORDER BY timestamp ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map(params![swarm_id, thread_id], row_to_board_message)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
+    }
+
+    /// Distinct sender ids that have posted to a swarm (channel-mode membership bootstrap).
+    pub fn distinct_senders(&self, swarm_id: &str) -> Result<Vec<String>, BoardError> {
+        let mut stmt = self.db.prepare(
+            "SELECT DISTINCT sender_id FROM board_messages WHERE swarm_id = ? ORDER BY sender_id ASC",
+        )?;
+        let rows = stmt.query_map(params![swarm_id], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
     }
 }
 
