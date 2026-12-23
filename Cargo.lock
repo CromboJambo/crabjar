@@ -2718,6 +2718,7 @@ name = "crabjar-mcp-tool-registry"
 version = "0.14.1"
 dependencies = [
  "anyhow",
+ "crabjar-capability-picker",
  "crabjar-tool-registry",
  "rmcp",
  "rusqlite",

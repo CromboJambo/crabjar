@@ -4,6 +4,8 @@ use serde_json::Value;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+pub mod capability_tools;
+
 #[derive(Debug)]
 pub struct ToolRegistryMcpServer {
     db_path: PathBuf,
@@ -178,5 +180,66 @@ impl ToolRegistryMcpServer {
             },
             Err(e) => format!("Error opening registry: {}", e),
         }
+    }
+
+    #[tool(
+        description = "Search which capabilities (skills/tools) should be active for a task — proposal only, commits nothing"
+    )]
+    fn capability_search(
+        &self,
+        params: Parameters<capability_tools::CapabilitySearchRequest>,
+    ) -> String {
+        capability_tools::search(
+            &params.0.task,
+            params.0.session.as_deref(),
+            params.0.threshold,
+            params.0.skills_dir.as_deref(),
+        )
+    }
+
+    #[tool(
+        description = "Select capabilities for a task and activate them for the session (commits)"
+    )]
+    fn capability_select(
+        &self,
+        params: Parameters<capability_tools::CapabilitySelectRequest>,
+    ) -> String {
+        capability_tools::select(
+            &params.0.task,
+            params.0.session.as_deref(),
+            params.0.threshold,
+            params.0.skills_dir.as_deref(),
+        )
+    }
+
+    #[tool(description = "Activate or deactivate a capability for a session (active: true/false)")]
+    fn capability_activate(
+        &self,
+        params: Parameters<capability_tools::CapabilityActivateRequest>,
+    ) -> String {
+        capability_tools::toggle(&params.0.id, params.0.session.as_deref(), params.0.active)
+    }
+
+    #[tool(description = "List capabilities currently active in a session")]
+    fn capability_list_active(
+        &self,
+        params: Parameters<capability_tools::CapabilityListActiveRequest>,
+    ) -> String {
+        capability_tools::list_active(params.0.session.as_deref())
+    }
+
+    #[tool(
+        description = "Browse the capability catalog (skills + tools) with per-session activation state"
+    )]
+    fn capability_list(
+        &self,
+        params: Parameters<capability_tools::CapabilityListRequest>,
+    ) -> String {
+        capability_tools::list(
+            params.0.kind.as_deref(),
+            params.0.limit,
+            params.0.session.as_deref(),
+            params.0.skills_dir.as_deref(),
+        )
     }
 }

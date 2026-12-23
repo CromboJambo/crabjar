@@ -1,6 +1,6 @@
 # Capability Picker — On-Demand Activation of Skills & Tools
 
-Status: Spec — proposed; awaiting review on placement, default-activation policy, and decision-model approach
+Status: Phase 1 implemented — crate core (061393a) + CLI (5313d3c); MCP exposure landed in crabjar-mcp-tool-registry (pending review). Remaining Phase 2: JevBackend strategy + always-on-core seeding. Placement question §10.1 resolved: new crate.
 Scope: New `crabjar-capability-picker` crate (workspace member) providing an activation/selection layer over the existing tool registry + skill loader; CLI + MCP exposure. Additive — does not change registry/skills behavior.
 Prerequisites: `crabjar-tool-registry` (catalog, Layer 2 authority), `crabjar-skills` (loader/manifest), `crabjar-tool-binding` (skill→registry bridge) all present and working. JEV decision layer (`crabjar-conductor/src/decision/`) available as an optional selection backend.
 
@@ -185,7 +185,7 @@ Build order, each independently testable:
 3. **CLI subcommand** — `crabjar capability list|active|select|activate|deactivate`.
 4. **Tests** — projection, activation persistence, trigger-matching selection, toggle round-trip.
 
-**Phase 2 (follow-up):** `JevBackend` strategy + MCP server exposure + always-on-core seeding policy.
+**Phase 2:** MCP server exposure — **done** (5 tools in `crabjar-mcp-tool-registry`: capability_search / capability_select / capability_activate / capability_list_active / capability_list; shares the activation DB with the CLI). Remaining: `JevBackend` strategy + always-on-core seeding policy.
 
 ## §10 Open Questions
 
