@@ -3,7 +3,7 @@
 //! The board is the shared state agents read/write to coordinate. Messages are
 //! scoped to a `swarm_id` and carry role/sender metadata for routing.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -18,6 +18,10 @@ pub const BOARD_MAX_POST_LEN: usize = 4000;
 pub enum BoardError {
     #[error("board message exceeds max length of {max_len} chars (got {len})")]
     MessageTooLong { len: usize, max_len: usize },
+    #[error("post rejected: minimum gap not met ({retry_after_secs}s remaining)")]
+    PostTooSoon { retry_after_secs: u64 },
+    #[error("post rejected: sender reached the per-run post budget ({limit})")]
+    MaxPostsExceeded { limit: usize },
     #[error(transparent)]
     Db(#[from] rusqlite::Error),
 }
@@ -249,6 +253,25 @@ impl StateStore {
             params![BoardMessageStatus::Active.as_str(), msg_id],
         )?;
         Ok(())
+    }
+
+    /// Pacing stats for one sender on a swarm board: total post count and the
+    /// timestamp of their most recent post (pi-swarm `minPostGapS`/`maxPosts`,
+    /// spec §2.2). The routing layer enforces the limits; this is the query.
+    pub fn sender_pacing_stats(
+        &self,
+        swarm_id: &str,
+        sender_id: &str,
+    ) -> Result<(usize, Option<DateTime<Utc>>), BoardError> {
+        let (count, last): (i64, Option<String>) = self.db.query_row(
+            "SELECT COUNT(*), MAX(timestamp) FROM board_messages WHERE swarm_id = ? AND sender_id = ?",
+            params![swarm_id, sender_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let last = last
+            .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+            .map(|d| d.with_timezone(&Utc));
+        Ok((usize::try_from(count).unwrap_or(usize::MAX), last))
     }
 }
 

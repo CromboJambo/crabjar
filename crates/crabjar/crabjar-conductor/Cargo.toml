@@ -32,7 +32,7 @@ anyhow = { workspace = true }
 crabjar-review = { path = "../crabjar-review" }
 
 # HTTP server
-axum = { workspace = true }
+axum = { workspace = true, features = ["query"] }
 tower-http = { workspace = true }
 
 # Database (embedded SQLite for conductor state)

@@ -1,0 +1,306 @@
+//! Swarm board routes (SWARM-BOARD-SPEC §4): post, read, wake-wait, stall
+//! check, and finish. All handlers follow the crate convention: blocking store
+//! work runs in `spawn_blocking` under `blocking_lock`.
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::api::ConductorState;
+use crate::board_router::WakeMode;
+use crate::state_store::BoardRole;
+use crate::swarm_lifecycle::{SwarmMonitor, swarm_finish};
+
+/// Default stall threshold when the caller doesn't specify one.
+const DEFAULT_MAX_AGE_SECS: u64 = 300;
+/// Server-side cap on long-poll waits (workers re-poll after this).
+const MAX_WAIT_SECS: u64 = 60;
+
+// ─── Request bodies ────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct PostBody {
+    pub swarm_id: String,
+    /// "coordinator" | "worker" | "verifier" (case-insensitive).
+    pub role: String,
+    pub sender_id: String,
+    pub message: String,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    /// "mention" (default) | "thread" | "channel".
+    #[serde(default)]
+    pub wake_mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReadBoardQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WaitQuery {
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub poll_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StallBody {
+    #[serde(default)]
+    pub max_age_secs: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FinishBody {
+    /// riod client identity for allocation release; defaults to "conductor".
+    #[serde(default)]
+    pub client_id: Option<String>,
+}
+
+// ─── Helpers ───────────────────────────────────────────────────────
+
+fn parse_role(s: &str) -> Result<BoardRole, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "coordinator" => Ok(BoardRole::Coordinator),
+        "worker" => Ok(BoardRole::Worker),
+        "verifier" => Ok(BoardRole::Verifier),
+        other => Err(format!(
+            "unknown role '{other}' (expected coordinator|worker|verifier)"
+        )),
+    }
+}
+
+fn parse_wake_mode(s: Option<&str>) -> Result<WakeMode, String> {
+    match s.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("mention") => Ok(WakeMode::Mention),
+        Some("thread") => Ok(WakeMode::Thread),
+        Some("channel") => Ok(WakeMode::Channel),
+        Some(other) => Err(format!(
+            "unknown wake_mode '{other}' (expected mention|thread|channel)"
+        )),
+    }
+}
+
+// `json!` borrows its inputs, so the String parameter reads as unconsumed;
+// the conversion at each call site is the real work.
+#[allow(clippy::needless_pass_by_value)]
+fn error_json(message: String) -> Json<serde_json::Value> {
+    Json(json!({ "status": "error", "message": message }))
+}
+
+// ─── Handlers ──────────────────────────────────────────────────────
+
+/// `POST /swarm/board` — append a message and get its resolved wake targets.
+///
+/// Pacing (pi-swarm `minPostGapS`/`maxPosts`) is enforced with default limits;
+/// rejected posts return an error naming the violated limit.
+pub async fn post_message_handler(
+    State(conductor): State<ConductorState>,
+    body: Json<PostBody>,
+) -> Json<serde_json::Value> {
+    let PostBody {
+        swarm_id,
+        role,
+        sender_id,
+        message,
+        thread_id,
+        wake_mode,
+    } = body.0;
+
+    let (role, mode) = match parse_role(&role)
+        .and_then(|r| parse_wake_mode(wake_mode.as_deref()).map(|m| (r, m)))
+    {
+        Ok(pair) => pair,
+        Err(e) => return error_json(e),
+    };
+
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        let router = crate::board_router::BoardRouter::new(c.store());
+        router.post_and_route(
+            &swarm_id,
+            role,
+            &sender_id,
+            &message,
+            thread_id.as_deref(),
+            mode,
+        )
+    })
+    .await;
+
+    match result {
+        Ok(Ok(routed)) => Json(json!({
+            "status": "ok",
+            "message": routed.message,
+            "wakes": routed.wakes.iter().map(|w| json!({
+                "member": w.member,
+                "worker_id": w.worker_id,
+                "mode": format!("{:?}", w.mode).to_lowercase(),
+            })).collect::<Vec<_>>(),
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("board post join error: {e}")),
+    }
+}
+
+/// `GET /swarm/board/{swarm_id}?limit=N` — recent messages, most recent first.
+pub async fn read_board_handler(
+    State(conductor): State<ConductorState>,
+    Path(swarm_id): Path<String>,
+    Query(query): Query<ReadBoardQuery>,
+) -> Json<serde_json::Value> {
+    let limit = query.limit.unwrap_or(50).min(500);
+    let swarm_for_task = swarm_id.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        c.store().read_board(&swarm_for_task, limit)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(messages)) => Json(json!({
+            "status": "ok",
+            "swarm_id": swarm_id,
+            "messages": messages,
+            "count": messages.len(),
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("board read join error: {e}")),
+    }
+}
+
+/// `GET /swarm/wait/{swarm_id}/{member}?timeout_secs=N&poll_ms=M` — long-poll.
+///
+/// Blocks (server-side, capped at 60s) until a new post wakes `member` or the
+/// timeout elapses. Wake eligibility is inferred from content: @mention, thread
+/// reply to the member's post, or broadcast.
+pub async fn wait_for_wake_handler(
+    State(conductor): State<ConductorState>,
+    Path((swarm_id, member)): Path<(String, String)>,
+    Query(query): Query<WaitQuery>,
+) -> Json<serde_json::Value> {
+    let timeout_secs = query.timeout_secs.unwrap_or(30).clamp(1, MAX_WAIT_SECS);
+    let poll_ms = query.poll_ms.unwrap_or(250).clamp(50, 2000);
+    let (swarm_for_task, member_for_task) = (swarm_id.clone(), member.clone());
+
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        let router = crate::board_router::BoardRouter::new(c.store());
+        router.wait_for_wake(
+            &swarm_for_task,
+            &member_for_task,
+            std::time::Duration::from_secs(timeout_secs),
+            std::time::Duration::from_millis(poll_ms),
+        )
+    })
+    .await;
+
+    match result {
+        Ok(Ok(Some(routed))) => Json(json!({
+            "status": "ok",
+            "woke": true,
+            "message": routed.message,
+            "wakes": routed.wakes.iter().map(|w| json!({
+                "member": w.member,
+                "worker_id": w.worker_id,
+                "mode": format!("{:?}", w.mode).to_lowercase(),
+            })).collect::<Vec<_>>(),
+        })),
+        Ok(Ok(None)) => Json(json!({
+            "status": "ok",
+            "woke": false,
+            "swarm_id": swarm_id,
+            "member": member,
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("board wait join error: {e}")),
+    }
+}
+
+/// `POST /swarm/stall-check/{swarm_id}` — run one stall-detection pass.
+///
+/// Flags stale members on the board (their latest message → `stalled`) and
+/// clears flags for members whose heartbeat resumed. Self-healing: safe to
+/// call repeatedly.
+pub async fn stall_check_handler(
+    State(conductor): State<ConductorState>,
+    Path(swarm_id): Path<String>,
+    body: Option<Json<StallBody>>,
+) -> Json<serde_json::Value> {
+    let max_age_secs = body
+        .and_then(|b| b.0.max_age_secs)
+        .unwrap_or(DEFAULT_MAX_AGE_SECS);
+
+    let swarm_for_task = swarm_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        SwarmMonitor::new(c.store()).check_stalls(&swarm_for_task, max_age_secs)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(report)) => Json(json!({
+            "status": "ok",
+            "swarm_id": swarm_id,
+            "checked": report.checked,
+            "stalled": report.stalled.iter().map(|s| json!({
+                "worker_id": s.worker_id,
+                "name": s.name,
+                "age_secs": s.age_secs,
+                "reason": format!("{:?}", s.reason).to_lowercase(),
+            })).collect::<Vec<_>>(),
+            "resumed": report.resumed,
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("stall check join error: {e}")),
+    }
+}
+
+/// `POST /swarm/finish/{swarm_id}` — end the run after verifier sign-off.
+///
+/// Releases riod allocations tagged with the run purpose (when a riod socket is
+/// configured) and posts a terminal board message. Refuses cleanly without
+/// sign-off; riod release errors are reported, never fatal.
+pub async fn finish_swarm_handler(
+    State(conductor): State<ConductorState>,
+    Path(swarm_id): Path<String>,
+    body: Option<Json<FinishBody>>,
+) -> Json<serde_json::Value> {
+    let client_id = body
+        .and_then(|b| b.0.client_id)
+        .unwrap_or_else(|| "conductor".to_string());
+
+    let swarm_for_task = swarm_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        swarm_finish(
+            c.store(),
+            &swarm_for_task,
+            c.riod_checker().client(),
+            &client_id,
+        )
+    })
+    .await;
+
+    match result {
+        Ok(Ok(report)) => Json(json!({
+            "status": "ok",
+            "swarm_id": swarm_id,
+            "signed_off": report.signed_off,
+            "released": report.released,
+            "release_errors": report.release_errors.iter().map(|(id, err)| json!({
+                "allocation_id": id,
+                "error": err,
+            })).collect::<Vec<_>>(),
+            "terminal_message_id": report.terminal_message_id,
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("swarm finish join error: {e}")),
+    }
+}

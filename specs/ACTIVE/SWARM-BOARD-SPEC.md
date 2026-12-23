@@ -108,6 +108,8 @@ This is append-only (mirrors riod ledger philosophy); status transitions are the
 - `read_board(run_id, limit)` → recent messages (mirrors `/swarm board`).
 - `swarm_wait(member)` → wait for a wake (mirrors pi-swarm's board wait).
 
+Wake-wait is implemented two ways: `StateStore::swarm_wait` is the sign-off poll (verifier `signed_off` message or `None`); `BoardRouter::wait_for_wake(swarm_id, member, timeout, poll_interval)` is the blocking member-side wait — it polls for *new* posts and infers wake eligibility from content (@mention of the member / thread reply to the member's post / broadcast), returning the first waking post with its full routing. Contract: `Some` implies the waiting member appears in `wakes`. Stored messages carry no routing mode; receivers infer it (the poster's explicit `WakeMode` governs post-time routing only).
+
 ### 4.2 Role assignment — scoping convention (Phase B)
 
 Maps to existing `TaskSpec`/`Task` assignment. coordinator/worker/verifier roles map to `TaskStatus` lifecycle. A coordinator task drives `Goal` decomposition; worker tasks are `Assigned`/`Running`; verifier tasks are `Completed` review.
@@ -126,12 +128,26 @@ Ends the run after verifier sign-off. Releases resources via riod (cross-repo: s
 
 Implementation: `swarm_finish(store, swarm_id, Option<&RiodClient>, client_id)`. Without sign-off → clean refusal (`signed_off: false`, no side effects). With sign-off → release phase discovers allocations via `riod.list_allocations()` filtered by **purpose tag convention** `swarm:<run-id>` (`swarm_purpose()`) — riod's ledger is the source of truth for allocations; the conductor tracks no allocation table. Release errors are collected in `FinishReport`, never fatal (fail-open, matching `RiodResourceChecker` philosophy); a missing client skips release but still closes the run. A terminal board message records the close (append-only audit trail).
 
+### 4.5 HTTP API surface — ✅ implemented (`api/board.rs`)
+
+JWT-protected routes (worker tokens from `/workers/login`), all following the crate's `spawn_blocking` + `blocking_lock` handler convention:
+
+| Route | Purpose |
+|-------|---------|
+| `POST /swarm/board` | Post + resolve wakes in one call (`{swarm_id, role, sender_id, message, thread_id?, wake_mode?}`); pacing enforced with pi-swarm defaults |
+| `GET /swarm/board/{swarm_id}?limit=N` | Recent messages, most recent first (N ≤ 500) |
+| `GET /swarm/wait/{swarm_id}/{member}?timeout_secs=N&poll_ms=M` | Long-poll for a wake; server-side cap 60s (`MAX_WAIT_SECS`), workers re-poll after |
+| `POST /swarm/stall-check/{swarm_id}` | One stall-detection pass (`{max_age_secs?}`, default 300); self-healing, safe to repeat |
+| `POST /swarm/finish/{swarm_id}` | End run after sign-off; releases riod allocations via the conductor's configured socket (`{client_id?}`) |
+
+Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter::post_and_route*`, `PacingLimits` — pi-swarm defaults 5s/40); the raw store path stays unpaced for system records (terminal close messages) and migrations.
+
 ## §5 Implementation phases
 
 ### Phase A: Board store + schema — ✅ LANDED
 
 1. ~~Add `board_messages` table to `StateStore` (SQLite migration).~~ Done (`state_store/mod.rs`).
-2. ~~Implement `post_message` / `read_board` / `swarm_wait` operations.~~ Done (`state_store/board.rs`: also `mark_stalled`, `mark_signed_off`, `active_message_count`; errors via `BoardError`). Note: `swarm_wait` is a poll (returns latest `signed_off` verifier message or `None`), not a blocking wait — blocking semantics deferred (see Phase B notes).
+2. ~~Implement `post_message` / `read_board` / `swarm_wait` operations.~~ Done (`state_store/board.rs`: also `mark_stalled`, `mark_signed_off`, `active_message_count`; errors via `BoardError`). Note: `swarm_wait` is a sign-off poll; the blocking member-side wait is `BoardRouter::wait_for_wake` (§4.1).
 3. ~~Unit tests with `tempfile::tempdir()` fixtures~~ Done — 7 tests, all green.
 
 ### Phase B: Role routing + wake — ✅ LANDED
@@ -140,13 +156,13 @@ Implementation: `swarm_finish(store, swarm_id, Option<&RiodClient>, client_id)`.
 2. ~~Implement @mention wake routing (mention/thread/channel modes).~~ Done (`board_router.rs`: `WakeMode`, `WakeTarget`, `parse_mentions`, `BoardRouter::post_and_route`/`route`; store additions `thread_messages`, `distinct_senders`).
 3. ~~Integration test: coordinator assigns → worker wakes → posts to board.~~ Done — `integration_coordinator_assigns_worker_wakes_posts` walks goal→task→assign→mention wake→thread ack→complete→verifier sign-off→`swarm_wait`. 8 router tests green.
 
-Deferred from Phase B: HTTP API surface for board endpoints (library-level only so far); minPostGapS/maxPosts pacing enforcement; blocking `swarm_wait` semantics.
+~~Deferred from Phase B: HTTP API surface for board endpoints; minPostGapS/maxPosts pacing enforcement; blocking `swarm_wait` semantics.~~ **All three landed** (§4.5 API surface, §6.1 pacing at the routing layer via `PacingLimits`, §4.1 `wait_for_wake`).
 
-### Phase C: Stall detection + swarm_finish — ✅ LANDED (in-process; fleet E2E manual)
+### Phase C: Stall detection + swarm_finish — ✅ LANDED (in-process + socket E2E; ftw3 smoke test pending)
 
 1. ~~Implement stall monitor using `WorkerResources::is_fresh()` + heartbeat.~~ Done (`SwarmMonitor::check_stalls`, self-healing flag/clear cycle).
 2. ~~Implement `swarm_finish` lifecycle (verifier sign-off → resource release via riod).~~ Done (purpose-tag convention `swarm:<run-id>`, fail-open release, terminal board record).
-3. ~~E2E test: full swarm run end-to-end~~ In-process E2E done (`e2e_full_swarm_lifecycle`: decompose → assign → board → wakes → mid-run stall → wake recovery → sign-off → finish). Real conductor→riod→board validation on ftw3 remains the manual fleet test (§6.3) — riod-client transport is a concrete unix-socket struct (no mock), so the release path is unit-tested via the pure `allocations_for_swarm` filter only.
+3. ~~E2E test: full swarm run end-to-end~~ In-process E2E done (`e2e_full_swarm_lifecycle`: decompose → assign → board → wakes → mid-run stall → wake recovery → sign-off → finish). **Socket-level E2E done** (`tests/swarm_e2e.rs`: mock riod daemon over a real unix socket — `swarm_finish` discovers and releases exactly the run-tagged allocations, server-side release recording confirms; fail-open path covered). What remains on ftw3 (§6.3) is a deployment smoke test against the *real* daemon, not a code-path validation.
 
 ## §6 Testing strategy
 
@@ -155,14 +171,15 @@ Deferred from Phase B: HTTP API surface for board endpoints (library-level only 
 - `board_messages` schema migration (SQLite)
 - `post_message` / `read_board` operations
 - role mapping (coordinator/worker/verifier → TaskStatus)
-- board limits enforcement: maxLen 4000 ✅ enforced in `post_message` (`BOARD_MAX_POST_LEN`, char-count based). minPostGapS 5 / maxPosts 40 are client-side pacing limits — deferred to Phase B routing layer where member context exists.
+- board limits enforcement: maxLen 4000 ✅ enforced in `post_message` (`BOARD_MAX_POST_LEN`, char-count based). minPostGapS 5 / maxPosts 40 ✅ enforced at the routing layer (`BoardRouter::check_pacing`, per-sender per-swarm, `PacingLimits` defaults = pi-swarm; store path unpaced for system records). Tests: rapid-repeat rejection, post-after-gap, sender budget, per-swarm isolation.
 
 ### 6.2 Integration tests
 
 - coordinator + workers + verifier mock run
 - @mention wake routing (mention/thread/channel)
 - stall detection flagging
-- `swarm_finish` resource release
+- `swarm_finish` resource release — ✅ over a real unix socket (`tests/swarm_e2e.rs`, mock riod daemon speaking the `{success, data}` JSON-RPC contract; note: the mock needs a read timeout because the client keeps its write side open until it has the response)
+- blocking wake-wait (mention / thread-reply / broadcast / addressed-to-others / timeout — 5 tests via two store connections on one db file, since `StateStore` is not `Sync`)
 
 ### 6.3 Manual fleet test
 

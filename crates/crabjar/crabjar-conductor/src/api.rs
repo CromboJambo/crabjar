@@ -1,5 +1,6 @@
 //! HTTP API endpoints for the conductor service.
 
+pub mod board;
 pub mod capacity;
 pub mod compliance;
 pub mod cost;
@@ -307,6 +308,21 @@ pub fn routes(conductor: ConductorState) -> Router {
             get(workers::list_supervisor_statuses),
         )
         .route("/review", post(review::submit_review))
+        // Swarm board endpoints (SWARM-BOARD-SPEC §4)
+        .route("/swarm/board", post(board::post_message_handler))
+        .route("/swarm/board/{swarm_id}", get(board::read_board_handler))
+        .route(
+            "/swarm/wait/{swarm_id}/{member}",
+            get(board::wait_for_wake_handler),
+        )
+        .route(
+            "/swarm/stall-check/{swarm_id}",
+            post(board::stall_check_handler),
+        )
+        .route(
+            "/swarm/finish/{swarm_id}",
+            post(board::finish_swarm_handler),
+        )
         .layer(middleware::from_fn(jwt_auth_middleware))
         .with_state(Arc::clone(&conductor));
 

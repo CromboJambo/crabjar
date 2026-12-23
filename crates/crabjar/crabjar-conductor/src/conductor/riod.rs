@@ -27,6 +27,13 @@ impl Default for RiodResourceChecker {
 }
 
 impl RiodResourceChecker {
+    /// The underlying riod client, if a socket was reachable at construction.
+    /// `swarm_finish` uses this to release run-tagged allocations directly.
+    #[must_use]
+    pub fn client(&self) -> Option<&RiodClient> {
+        self.client.as_ref()
+    }
+
     /// Create a new checker pointing at the given riod socket.
     pub fn new(socket_path: impl Into<PathBuf>) -> Self {
         let path = socket_path.into();

@@ -24,6 +24,11 @@
 //!   for this swarm except the poster. Membership bootstraps from board history
 //!   (no membership table in Phase B).
 
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+
 use crate::state_store::{BoardError, BoardMessage, BoardRole, StateStore};
 
 /// How a board post resolves to wake targets (spec §2.3).
@@ -55,6 +60,41 @@ pub struct RoutedPost {
     pub message: BoardMessage,
     /// Members to wake as a result of this post.
     pub wakes: Vec<WakeTarget>,
+}
+
+/// Client-side post pacing (pi-swarm parity, spec §2.2): a minimum interval
+/// between posts by the same sender and a per-sender post budget per run.
+///
+/// Enforced at the routing layer ([`BoardRouter::post_and_route`]); the raw
+/// store path stays unpaced for system records (terminal close messages) and
+/// migrations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacingLimits {
+    /// Minimum seconds between posts by the same sender on one swarm.
+    pub min_post_gap_secs: u64,
+    /// Maximum total posts per sender per swarm run.
+    pub max_posts_per_sender: usize,
+}
+
+impl Default for PacingLimits {
+    fn default() -> Self {
+        // pi-swarm defaults (spec §2.2): 5s gap, 40 posts per member.
+        Self {
+            min_post_gap_secs: 5,
+            max_posts_per_sender: 40,
+        }
+    }
+}
+
+impl PacingLimits {
+    /// No pacing — system records and fast-posting tests.
+    #[must_use]
+    pub const fn unlimited() -> Self {
+        Self {
+            min_post_gap_secs: 0,
+            max_posts_per_sender: usize::MAX,
+        }
+    }
 }
 
 /// Parse `@mention` tokens from post text.
@@ -98,7 +138,8 @@ impl<'a> BoardRouter<'a> {
         Self { store }
     }
 
-    /// Append a message to the board and compute its wake targets in one step.
+    /// Append a message to the board and compute its wake targets in one step,
+    /// enforcing default pi-swarm pacing limits (spec §2.2).
     pub fn post_and_route(
         &self,
         swarm_id: &str,
@@ -108,6 +149,32 @@ impl<'a> BoardRouter<'a> {
         thread_id: Option<&str>,
         mode: WakeMode,
     ) -> Result<RoutedPost, BoardError> {
+        self.post_and_route_with_limits(
+            swarm_id,
+            role,
+            sender_id,
+            message,
+            thread_id,
+            mode,
+            &PacingLimits::default(),
+        )
+    }
+
+    /// [`post_and_route`](Self::post_and_route) with explicit pacing limits.
+    // 8 args: the routing call is positional by nature; repo precedent for
+    // this pedantic lint is per-function allow (guard/concierge.rs).
+    #[allow(clippy::too_many_arguments)]
+    pub fn post_and_route_with_limits(
+        &self,
+        swarm_id: &str,
+        role: BoardRole,
+        sender_id: &str,
+        message: &str,
+        thread_id: Option<&str>,
+        mode: WakeMode,
+        limits: &PacingLimits,
+    ) -> Result<RoutedPost, BoardError> {
+        self.check_pacing(swarm_id, sender_id, limits)?;
         let msg = self
             .store
             .post_message(swarm_id, role, sender_id, message, thread_id)?;
@@ -116,6 +183,34 @@ impl<'a> BoardRouter<'a> {
             message: msg,
             wakes,
         })
+    }
+
+    /// Reject posts violating the sender's gap or budget (pi-swarm
+    /// `minPostGapS`/`maxPosts`). Per-sender, per-swarm.
+    fn check_pacing(
+        &self,
+        swarm_id: &str,
+        sender_id: &str,
+        limits: &PacingLimits,
+    ) -> Result<(), BoardError> {
+        let (count, last_post) = self.store.sender_pacing_stats(swarm_id, sender_id)?;
+        if count >= limits.max_posts_per_sender {
+            return Err(BoardError::MaxPostsExceeded {
+                limit: limits.max_posts_per_sender,
+            });
+        }
+        if limits.min_post_gap_secs > 0
+            && let Some(last) = last_post
+        {
+            let elapsed = Utc::now().signed_duration_since(last).num_seconds();
+            let gap = i64::try_from(limits.min_post_gap_secs).unwrap_or(i64::MAX);
+            if elapsed < gap {
+                return Err(BoardError::PostTooSoon {
+                    retry_after_secs: u64::try_from(gap - elapsed.max(0)).unwrap_or(u64::MAX),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Resolve wake targets for an already-posted message under the given mode.
@@ -185,281 +280,101 @@ impl<'a> BoardRouter<'a> {
             .flatten()
             .map(|w| w.id)
     }
+
+    /// Block until a new board post wakes `member`, or `timeout` elapses.
+    ///
+    /// pi-swarm's board wait (spec §4.1): members poll for activity addressed
+    /// to them. Wake eligibility is inferred from content — stored messages
+    /// carry no routing mode:
+    /// - post mentions `@member` → mention wake;
+    /// - post is a thread reply whose parent sender is `member` → thread wake;
+    /// - post has neither mentions nor a thread (broadcast) and isn't the
+    ///   member's own → channel wake.
+    ///
+    /// Returns the first waking post (oldest first) with its full routing, or
+    /// `None` on timeout. Blocking: HTTP callers wrap in `spawn_blocking`
+    /// with a server-side timeout cap.
+    pub fn wait_for_wake(
+        &self,
+        swarm_id: &str,
+        member: &str,
+        timeout: Duration,
+        poll_interval: Duration,
+    ) -> Result<Option<RoutedPost>, BoardError> {
+        let deadline = Instant::now() + timeout;
+        let mut seen: HashSet<String> = self
+            .store
+            .all_messages(swarm_id)?
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+
+        loop {
+            // Materialize before mutating `seen` (filter borrows it).
+            let fresh: Vec<BoardMessage> = self
+                .store
+                .all_messages(swarm_id)?
+                .into_iter()
+                .filter(|m| !seen.contains(&m.id))
+                .collect();
+
+            for msg in fresh {
+                seen.insert(msg.id.clone());
+                if let Some(mode) = self.wake_eligibility(&msg, member)? {
+                    let mut wakes = self.route(&msg, mode)?;
+                    // Contract: `Some` implies the waiting member is in `wakes`.
+                    // Channel routing bootstraps membership from senders, so a
+                    // member waiting without having posted yet would be missing.
+                    if !wakes.iter().any(|w| w.member == member) {
+                        wakes.push(WakeTarget {
+                            worker_id: self.resolve_worker(member),
+                            member: member.to_string(),
+                            mode,
+                        });
+                    }
+                    return Ok(Some(RoutedPost {
+                        message: msg,
+                        wakes,
+                    }));
+                }
+            }
+
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            std::thread::sleep(poll_interval);
+        }
+    }
+
+    /// Infer whether `msg` should wake `member` (content-addressed routing).
+    fn wake_eligibility(
+        &self,
+        msg: &BoardMessage,
+        member: &str,
+    ) -> Result<Option<WakeMode>, BoardError> {
+        let mentions = parse_mentions(&msg.message);
+        if mentions.iter().any(|m| m == member) {
+            return Ok(Some(WakeMode::Mention));
+        }
+        if !mentions.is_empty() {
+            return Ok(None); // addressed to other members — not this one's wake
+        }
+        if let Some(thread_id) = &msg.thread_id {
+            let thread = self.store.thread_messages(&msg.swarm_id, thread_id)?;
+            let parent = thread.iter().rev().find(|m| m.id != msg.id);
+            return Ok(match parent {
+                Some(p) if p.sender_id == member => Some(WakeMode::Thread),
+                _ => None,
+            });
+        }
+        // Broadcast: untargeted post by someone else wakes the member.
+        if msg.sender_id != member {
+            return Ok(Some(WakeMode::Channel));
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state_store::{TaskStatus, WorkerStatus};
-    use tempfile::tempdir;
-
-    fn test_store() -> (StateStore, tempfile::TempDir) {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("test.db");
-        let store = StateStore::open(&path).unwrap();
-        (store, dir)
-    }
-
-    #[test]
-    fn parse_mentions_basics() {
-        assert_eq!(parse_mentions("@worker-2 check this"), vec!["worker-2"]);
-        assert_eq!(
-            parse_mentions("hey @alice and @bob, also @alice again"),
-            vec!["alice", "bob"]
-        );
-        assert!(parse_mentions("no mentions here").is_empty());
-        assert!(parse_mentions("@").is_empty());
-        // email-style tokens must not parse as mentions
-        assert!(parse_mentions("ping root@host.example").is_empty());
-        // mention at start-of-text and after punctuation-adjacent whitespace
-        assert_eq!(
-            parse_mentions("@coordinator plan posted"),
-            vec!["coordinator"]
-        );
-    }
-
-    #[test]
-    fn mention_mode_routes_to_named_worker() {
-        let (store, _dir) = test_store();
-        let (worker, _token) = store
-            .register_worker("worker-2".to_string(), vec![], None)
-            .unwrap();
-        let router = BoardRouter::new(&store);
-
-        let routed = router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Coordinator,
-                "coordinator",
-                "@worker-2 please start task alpha",
-                None,
-                WakeMode::Mention,
-            )
-            .unwrap();
-
-        assert_eq!(routed.wakes.len(), 1);
-        assert_eq!(routed.wakes[0].member, "worker-2");
-        assert_eq!(
-            routed.wakes[0].worker_id.as_deref(),
-            Some(worker.id.as_str())
-        );
-    }
-
-    #[test]
-    fn mention_mode_keeps_unresolved_targets() {
-        let (store, _dir) = test_store();
-        let router = BoardRouter::new(&store);
-
-        let routed = router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Worker,
-                "worker-1",
-                "@ghost needs review",
-                None,
-                WakeMode::Mention,
-            )
-            .unwrap();
-
-        assert_eq!(routed.wakes.len(), 1);
-        assert_eq!(routed.wakes[0].member, "ghost");
-        assert_eq!(routed.wakes[0].worker_id, None); // not a registered worker — still a wake target
-    }
-
-    #[test]
-    fn thread_mode_wakes_parent_sender() {
-        let (store, _dir) = test_store();
-        let router = BoardRouter::new(&store);
-
-        // Coordinator opens a thread; worker replies in it.
-        router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Coordinator,
-                "coordinator",
-                "plan v1 posted",
-                Some("thread-a"),
-                WakeMode::Mention,
-            )
-            .unwrap();
-        let reply = router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Worker,
-                "worker-1",
-                "@coordinator question about step 2",
-                Some("thread-a"),
-                WakeMode::Thread,
-            )
-            .unwrap();
-
-        assert_eq!(reply.wakes.len(), 1);
-        assert_eq!(reply.wakes[0].member, "coordinator");
-        assert_eq!(reply.wakes[0].mode, WakeMode::Thread);
-    }
-
-    #[test]
-    fn thread_mode_without_thread_is_empty() {
-        let (store, _dir) = test_store();
-        let router = BoardRouter::new(&store);
-
-        let routed = router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Worker,
-                "worker-1",
-                "loose comment",
-                None,
-                WakeMode::Thread,
-            )
-            .unwrap();
-        assert!(routed.wakes.is_empty());
-    }
-
-    #[test]
-    fn channel_mode_broadcasts_except_poster() {
-        let (store, _dir) = test_store();
-        let router = BoardRouter::new(&store);
-
-        for sender in ["coordinator", "worker-1", "worker-2"] {
-            store
-                .post_message("swarm-001", BoardRole::Worker, sender, "hello", None)
-                .unwrap();
-        }
-
-        let routed = router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Verifier,
-                "verifier-1",
-                "status check",
-                None,
-                WakeMode::Channel,
-            )
-            .unwrap();
-
-        // verifier-1 is new to the board → all 3 prior senders wake; poster excluded.
-        let members: Vec<&str> = routed.wakes.iter().map(|w| w.member.as_str()).collect();
-        assert_eq!(members, vec!["coordinator", "worker-1", "worker-2"]);
-        assert!(routed.wakes.iter().all(|w| w.mode == WakeMode::Channel));
-    }
-
-    #[test]
-    fn channel_mode_excludes_poster() {
-        let (store, _dir) = test_store();
-        let router = BoardRouter::new(&store);
-
-        store
-            .post_message(
-                "swarm-001",
-                BoardRole::Coordinator,
-                "coordinator",
-                "a",
-                None,
-            )
-            .unwrap();
-        store
-            .post_message("swarm-001", BoardRole::Worker, "worker-1", "b", None)
-            .unwrap();
-
-        let routed = router
-            .post_and_route(
-                "swarm-001",
-                BoardRole::Coordinator,
-                "coordinator",
-                "broadcast",
-                None,
-                WakeMode::Channel,
-            )
-            .unwrap();
-
-        assert_eq!(routed.wakes.len(), 1);
-        assert_eq!(routed.wakes[0].member, "worker-1");
-    }
-
-    /// Spec §5 Phase B.3: coordinator assigns → worker wakes → posts to board,
-    /// threaded through the task lifecycle and verifier sign-off.
-    #[test]
-    fn integration_coordinator_assigns_worker_wakes_posts() {
-        let (store, _dir) = test_store();
-        let router = BoardRouter::new(&store);
-
-        // 1. Coordinator decomposes: goal + task (swarm scope ≡ goal id).
-        let goal = store
-            .create_goal("Swarm integration run".to_string())
-            .unwrap();
-        let task = store
-            .create_task(&goal.id, "build artifact".to_string())
-            .unwrap();
-        assert_eq!(task.status, TaskStatus::Pending);
-
-        // 2. Coordinator assigns the task to a registered worker.
-        let (worker, _token) = store
-            .register_worker("worker-1".to_string(), vec![], None)
-            .unwrap();
-        store.assign_task(&task.id, &worker.id).unwrap();
-        assert_eq!(
-            store.get_task(&task.id).unwrap().unwrap().status,
-            TaskStatus::Assigned
-        );
-
-        // 3. Coordinator posts the plan (opening a thread) with an @mention →
-        //    wake routes to worker-1.
-        let plan = router
-            .post_and_route(
-                &goal.id,
-                BoardRole::Coordinator,
-                "coordinator",
-                &format!("@worker-1 task {} is yours", task.id),
-                Some("plan-thread"),
-                WakeMode::Mention,
-            )
-            .unwrap();
-        assert_eq!(plan.wakes.len(), 1);
-        assert_eq!(plan.wakes[0].worker_id.as_deref(), Some(worker.id.as_str()));
-
-        // 4. Worker acknowledges in the plan's thread; thread wake returns to
-        //    the coordinator (parent sender).
-        let ack = router
-            .post_and_route(
-                &goal.id,
-                BoardRole::Worker,
-                "worker-1",
-                "@coordinator starting now",
-                Some("plan-thread"),
-                WakeMode::Thread,
-            )
-            .unwrap();
-        assert_eq!(ack.wakes.len(), 1);
-        assert_eq!(ack.wakes[0].member, "coordinator");
-
-        // 5. Worker completes the task; verifier reviews and signs off.
-        store
-            .complete_task(&task.id, Some("artifact built".to_string()))
-            .unwrap();
-        let signoff = router
-            .post_and_route(
-                &goal.id,
-                BoardRole::Verifier,
-                "verifier-1",
-                "approved — work verified",
-                None,
-                WakeMode::Mention,
-            )
-            .unwrap();
-        assert!(signoff.message.role.can_sign_off());
-        store.mark_signed_off(&signoff.message.id).unwrap();
-
-        // 6. swarm_wait finds the sign-off; board persisted all messages.
-        let waited = store.swarm_wait(&goal.id).unwrap().expect("sign-off");
-        assert_eq!(waited.role, BoardRole::Verifier);
-        assert_eq!(store.read_board(&goal.id, 10).unwrap().len(), 3);
-
-        // Worker heartbeat keeps the member fresh for stall detection (Phase C hook).
-        store.heartbeat(&worker.id).unwrap();
-        assert_eq!(
-            store.get_worker(&worker.id).unwrap().unwrap().status,
-            WorkerStatus::Online
-        );
-    }
-}
+#[path = "board_router_tests.rs"]
+mod tests;
