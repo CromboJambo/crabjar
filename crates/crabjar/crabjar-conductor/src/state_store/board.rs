@@ -1,0 +1,335 @@
+//! Swarm board layer — pi-swarm protocol shared state for agent coordination.
+//!
+//! The board is the shared state agents read/write to coordinate. Messages are
+//! scoped to a `swarm_id` and carry role/sender metadata for routing.
+
+use chrono::Utc;
+use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::StateStore;
+
+/// Max characters per board post (pi-swarm `maxLen` parity, spec §2.2).
+pub const BOARD_MAX_POST_LEN: usize = 4000;
+
+/// Errors from board operations.
+#[derive(Debug, thiserror::Error)]
+pub enum BoardError {
+    #[error("board message exceeds max length of {max_len} chars (got {len})")]
+    MessageTooLong { len: usize, max_len: usize },
+    #[error(transparent)]
+    Db(#[from] rusqlite::Error),
+}
+
+/// Agent role in the swarm: coordinator, worker, or verifier.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub enum BoardRole {
+    Coordinator,
+    Worker,
+    Verifier,
+}
+
+impl BoardRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            BoardRole::Coordinator => "coordinator",
+            BoardRole::Worker => "worker",
+            BoardRole::Verifier => "verifier",
+        }
+    }
+
+    fn from_str(s: &str) -> Self {
+        match s {
+            "coordinator" => BoardRole::Coordinator,
+            "verifier" => BoardRole::Verifier,
+            // Unknown roles (including "worker") default to Worker — defensive
+            // parse for DB values this store itself wrote.
+            _ => BoardRole::Worker,
+        }
+    }
+}
+
+/// Status of a board message: `active` (in-flight), `signed_off` (verifier approved), `stalled` (no heartbeat).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub enum BoardMessageStatus {
+    Active,
+    SignedOff,
+    Stalled,
+}
+
+impl BoardMessageStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            BoardMessageStatus::Active => "active",
+            BoardMessageStatus::SignedOff => "signed_off",
+            BoardMessageStatus::Stalled => "stalled",
+        }
+    }
+
+    fn from_str(s: &str) -> Self {
+        match s {
+            "signed_off" => BoardMessageStatus::SignedOff,
+            "stalled" => BoardMessageStatus::Stalled,
+            _ => BoardMessageStatus::Active,
+        }
+    }
+}
+
+/// A message on the swarm board — the shared state agents read/write to coordinate.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoardMessage {
+    pub id: String,
+    pub swarm_id: String,
+    pub role: BoardRole,
+    pub sender_id: String,
+    pub message: String,
+    pub timestamp: String,
+    pub thread_id: Option<String>,
+    pub status: BoardMessageStatus,
+}
+
+fn row_to_board_message(row: &Row<'_>) -> rusqlite::Result<BoardMessage> {
+    let thread_id: Option<String> = row.get(6)?;
+
+    Ok(BoardMessage {
+        id: row.get(0)?,
+        swarm_id: row.get(1)?,
+        role: BoardRole::from_str(&row.get::<_, String>(2)?),
+        sender_id: row.get(3)?,
+        message: row.get(4)?,
+        timestamp: row.get(5)?,
+        thread_id,
+        status: BoardMessageStatus::from_str(&row.get::<_, String>(7)?),
+    })
+}
+
+// ─── Board operations ──────────────────────────────────────────────
+
+impl StateStore {
+    /// Post a message to the swarm board.
+    pub fn post_message(
+        &self,
+        swarm_id: &str,
+        role: BoardRole,
+        sender_id: &str,
+        message: &str,
+        thread_id: Option<&str>,
+    ) -> Result<BoardMessage, BoardError> {
+        if message.chars().count() > BOARD_MAX_POST_LEN {
+            return Err(BoardError::MessageTooLong {
+                len: message.chars().count(),
+                max_len: BOARD_MAX_POST_LEN,
+            });
+        }
+
+        let msg = BoardMessage {
+            id: Uuid::new_v4().to_string(),
+            swarm_id: swarm_id.to_string(),
+            role,
+            sender_id: sender_id.to_string(),
+            message: message.to_string(),
+            timestamp: Utc::now().to_rfc3339(),
+            thread_id: thread_id.map(String::from),
+            status: BoardMessageStatus::Active,
+        };
+
+        self.db.execute(
+            "INSERT INTO board_messages (id, swarm_id, role, sender_id, message, timestamp, thread_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                msg.id,
+                msg.swarm_id,
+                msg.role.as_str(),
+                msg.sender_id,
+                msg.message,
+                msg.timestamp,
+                msg.thread_id,
+                msg.status.as_str(),
+            ],
+        )?;
+
+        Ok(msg)
+    }
+
+    /// Read recent board messages for a swarm (most recent first).
+    pub fn read_board(
+        &self,
+        swarm_id: &str,
+        limit: usize,
+    ) -> Result<Vec<BoardMessage>, BoardError> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC LIMIT ?",
+        )?;
+        let rows = stmt.query_map(params![swarm_id, limit], row_to_board_message)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
+    }
+
+    /// Poll the board for verifier sign-off (`swarm_wait`).
+    /// Returns the verifier message if one exists with `signed_off` status.
+    pub fn swarm_wait(&self, swarm_id: &str) -> Result<Option<BoardMessage>, BoardError> {
+        self.db
+            .query_row(
+                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC LIMIT 1",
+                params![swarm_id],
+                row_to_board_message,
+            )
+            .optional()
+            .map_err(BoardError::Db)
+    }
+
+    /// Mark a board message as stalled (worker hasn't heartbeat in time).
+    pub fn mark_stalled(&self, msg_id: &str) -> Result<(), BoardError> {
+        self.db.execute(
+            "UPDATE board_messages SET status = ? WHERE id = ?",
+            params![BoardMessageStatus::Stalled.as_str(), msg_id],
+        )?;
+        Ok(())
+    }
+
+    /// Mark a board message as signed off (verifier approved the run).
+    pub fn mark_signed_off(&self, msg_id: &str) -> Result<(), BoardError> {
+        self.db.execute(
+            "UPDATE board_messages SET status = ? WHERE id = ?",
+            params![BoardMessageStatus::SignedOff.as_str(), msg_id],
+        )?;
+        Ok(())
+    }
+
+    /// Count active messages for a swarm (for stall detection / monitoring).
+    pub fn active_message_count(&self, swarm_id: &str) -> Result<usize, BoardError> {
+        let count: usize = self.db.query_row(
+            "SELECT COUNT(*) FROM board_messages WHERE swarm_id = ? AND status = 'active'",
+            params![swarm_id],
+            |r| r.get(0),
+        )?;
+        Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn test_store() -> (StateStore, tempfile::TempDir) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let store = StateStore::open(&path).unwrap();
+        (store, dir)
+    }
+
+    #[test]
+    fn post_message_lifecycle() {
+        let (store, _dir) = test_store();
+        let msg = store
+            .post_message(
+                "swarm-001",
+                BoardRole::Coordinator,
+                "worker-1",
+                "Starting task",
+                Some("thread-1"),
+            )
+            .unwrap();
+        assert_eq!(msg.role, BoardRole::Coordinator);
+        assert_eq!(msg.status, BoardMessageStatus::Active);
+        assert_eq!(msg.swarm_id, "swarm-001");
+        assert_eq!(msg.thread_id, Some("thread-1".to_string()));
+    }
+
+    #[test]
+    fn read_board_returns_messages() {
+        let (store, _dir) = test_store();
+        store
+            .post_message("swarm-001", BoardRole::Worker, "worker-2", "Msg 1", None)
+            .unwrap();
+        store
+            .post_message("swarm-001", BoardRole::Worker, "worker-2", "Msg 2", None)
+            .unwrap();
+        let msgs = store.read_board("swarm-001", 10).unwrap();
+        assert_eq!(msgs.len(), 2);
+    }
+
+    #[test]
+    fn swarm_wait_finds_verifier_signoff() {
+        let (store, _dir) = test_store();
+        let msg = store
+            .post_message(
+                "swarm-001",
+                BoardRole::Verifier,
+                "verifier-1",
+                "Approved",
+                None,
+            )
+            .unwrap();
+        store.mark_signed_off(&msg.id).unwrap();
+        let result = store.swarm_wait("swarm-001").unwrap();
+        assert!(result.is_some());
+        let verified = result.unwrap();
+        assert_eq!(verified.status, BoardMessageStatus::SignedOff);
+        assert_eq!(verified.role, BoardRole::Verifier);
+    }
+
+    #[test]
+    fn mark_stalled_updates_status() {
+        let (store, _dir) = test_store();
+        let msg = store
+            .post_message("swarm-001", BoardRole::Worker, "worker-3", "Working", None)
+            .unwrap();
+        store.mark_stalled(&msg.id).unwrap();
+        let msgs = store.read_board("swarm-001", 10).unwrap();
+        assert_eq!(msgs[0].status, BoardMessageStatus::Stalled);
+    }
+
+    #[test]
+    fn swarm_wait_returns_none_without_signoff() {
+        let (store, _dir) = test_store();
+        store
+            .post_message(
+                "swarm-001",
+                BoardRole::Worker,
+                "worker-4",
+                "Still working",
+                None,
+            )
+            .unwrap();
+        let result = store.swarm_wait("swarm-001").unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn post_rejects_oversized_message() {
+        let (store, _dir) = test_store();
+        let oversized = "x".repeat(BOARD_MAX_POST_LEN + 1);
+        let err = store
+            .post_message("swarm-001", BoardRole::Worker, "worker-6", &oversized, None)
+            .unwrap_err();
+        assert!(matches!(err, BoardError::MessageTooLong { .. }));
+
+        // Exactly at the limit is fine
+        let ok = "x".repeat(BOARD_MAX_POST_LEN);
+        assert!(
+            store
+                .post_message("swarm-001", BoardRole::Worker, "worker-6", &ok, None)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn active_message_count_tracks_active() {
+        let (store, _dir) = test_store();
+        store
+            .post_message("swarm-001", BoardRole::Worker, "worker-5", "Msg A", None)
+            .unwrap();
+        store
+            .post_message("swarm-001", BoardRole::Worker, "worker-5", "Msg B", None)
+            .unwrap();
+        let count = store.active_message_count("swarm-001").unwrap();
+        assert_eq!(count, 2);
+
+        // Mark one as stalled — count drops to 1
+        let msgs = store.read_board("swarm-001", 10).unwrap();
+        store.mark_stalled(&msgs[0].id).unwrap();
+        let count_after = store.active_message_count("swarm-001").unwrap();
+        assert_eq!(count_after, 1);
+    }
+}

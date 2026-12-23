@@ -7,6 +7,7 @@ use std::path::Path;
 
 // Submodules split by entity type (500 LoC rule)
 pub mod artifacts;
+pub mod board;
 pub mod decisions;
 pub mod deployments;
 pub mod goals;
@@ -16,6 +17,7 @@ pub mod workers;
 
 // Re-export public types for backward compatibility
 pub use artifacts::{ArtifactStorage, ArtifactType, DeploymentArtifact};
+pub use board::{BoardError, BoardMessage, BoardMessageStatus, BoardRole};
 pub use decisions::{DecisionFrequency, DecisionRecord, PromotedRule};
 pub use deployments::{DeploymentStatus, WorkerDeployment};
 pub use goals::{Goal, GoalStatus};
@@ -135,7 +137,20 @@ impl StateStore {
                 path            TEXT,
                 created_at      TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_artifacts_deployment ON deployment_artifacts(deployment_id);",
+            CREATE INDEX IF NOT EXISTS idx_artifacts_deployment ON deployment_artifacts(deployment_id);
+
+            -- Swarm board messages (SWARM-BOARD-SPEC Phase A)
+            CREATE TABLE IF NOT EXISTS board_messages (
+                id TEXT PRIMARY KEY,
+                swarm_id TEXT NOT NULL,
+                role TEXT NOT NULL,              -- 'coordinator' | 'worker' | 'verifier'
+                sender_id TEXT NOT NULL,
+                message TEXT NOT NULL,           -- ≤ 4000 chars (enforced at post site)
+                timestamp TEXT NOT NULL,         -- RFC3339
+                thread_id TEXT,                  -- optional reply-in-thread routing
+                status TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'signed_off' | 'stalled'
+            );
+            CREATE INDEX IF NOT EXISTS idx_board_swarm ON board_messages(swarm_id, timestamp);",
         )?;
 
         // Migration: add resources_json column to existing tasks tables (idempotent)
