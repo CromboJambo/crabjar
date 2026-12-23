@@ -1,0 +1,87 @@
+[
+ {
+  "leaf": "action-policy",
+  "src": "action-policy",
+  "dst": ".archive/action-policy"
+ },
+ {
+  "leaf": "bounded-agent-execution",
+  "src": "bounded-agent-execution",
+  "dst": ".archive/bounded-agent-execution"
+ },
+ {
+  "leaf": "create-state-doc",
+  "src": "create-state-doc",
+  "dst": ".archive/create-state-doc"
+ },
+ {
+  "leaf": "domain-allowlist",
+  "src": "domain-allowlist",
+  "dst": ".archive/domain-allowlist"
+ },
+ {
+  "leaf": "dotfiles-breach",
+  "src": "dotfiles-breach",
+  "dst": ".archive/dotfiles-breach"
+ },
+ {
+  "leaf": "grex",
+  "src": "grex",
+  "dst": ".archive/grex"
+ },
+ {
+  "leaf": "how-foo",
+  "src": "how-foo",
+  "dst": ".archive/how-foo"
+ },
+ {
+  "leaf": "idle-timeout",
+  "src": "idle-timeout",
+  "dst": ".archive/idle-timeout"
+ },
+ {
+  "leaf": "knowledge-triage",
+  "src": "knowledge-triage",
+  "dst": ".archive/knowledge-triage"
+ },
+ {
+  "leaf": "loop-detector",
+  "src": "loop-detector",
+  "dst": ".archive/loop-detector"
+ },
+ {
+  "leaf": "preamble-manager",
+  "src": "preamble-manager",
+  "dst": ".archive/preamble-manager"
+ },
+ {
+  "leaf": "rust-nightly",
+  "src": "rust-nightly",
+  "dst": ".archive/rust-nightly"
+ },
+ {
+  "leaf": "session-backtrace",
+  "src": "session-backtrace",
+  "dst": ".archive/session-backtrace"
+ },
+ {
+  "leaf": "session-persistence",
+  "src": "session-persistence",
+  "dst": ".archive/session-persistence"
+ },
+ {
+  "leaf": "skill-creator",
+  "src": "skill-creator",
+  "dst": ".archive/skill-creator"
+ },
+ {
+  "leaf": "snapshot-ref-act",
+  "src": "snapshot-ref-act",
+  "dst": ".archive/snapshot-ref-act"
+ },
+ {
+  "leaf": "test-role-clearer",
+  "src": "test-role-clearer",
+  "dst": ".archive/test-role-clearer"
+ }
+]
