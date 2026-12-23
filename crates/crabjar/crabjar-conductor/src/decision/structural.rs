@@ -45,9 +45,7 @@ fn annotate_target(source: &str, target: &mut EvaluationTarget) {
     }
 
     // &mut parameter detection for function signatures (borrowed mutable reference)
-    if source.contains(": &mut ") {
-        target.ownership_mode = Some(OwnershipMode::Borrowed);
-    } else if source.contains(": &") && target.ownership_mode.is_none() {
+    if source.contains(": &mut ") || (source.contains(": &") && target.ownership_mode.is_none()) {
         target.ownership_mode = Some(OwnershipMode::Borrowed);
     }
 

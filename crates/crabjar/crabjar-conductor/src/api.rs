@@ -344,9 +344,7 @@ async fn jwt_auth_middleware(request: Request, next: Next) -> axum::response::Re
         .unwrap_or("");
 
     // Parse Bearer token
-    let token = if auth_header.starts_with("Bearer ") {
-        &auth_header[7..]
-    } else {
+    let Some(token) = auth_header.strip_prefix("Bearer ") else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({

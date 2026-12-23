@@ -169,8 +169,8 @@ async fn main() -> anyhow::Result<()> {
         }
 
         // Handle notifications (no id, has method) - log but don't respond
-        if msg.id.is_none() && msg.method.is_some() {
-            info!("Received notification: {}", msg.method.as_ref().unwrap());
+        if let (None, Some(method)) = (&msg.id, &msg.method) {
+            info!("Received notification: {}", method);
             continue;
         }
 

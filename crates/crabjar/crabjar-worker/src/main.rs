@@ -30,8 +30,10 @@ async fn main() -> Result<()> {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().init();
 
-    let mut config = crabjar_worker::WorkerConfig::default();
-    config.conductor_url = args.conductor;
+    let mut config = crabjar_worker::WorkerConfig {
+        conductor_url: args.conductor,
+        ..Default::default()
+    };
     if let Some(name) = args.name {
         config.name = name;
     }

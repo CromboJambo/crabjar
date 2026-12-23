@@ -145,6 +145,9 @@ impl DecisionGate {
     }
 
     /// Evaluate annealing loop continuation
+    // 8 args mirror the annealing gate's input surface; follows the existing
+    // function-level allow pattern (see board_router.rs).
+    #[allow(clippy::too_many_arguments)]
     pub async fn evaluate_annealing(
         &self,
         iteration: usize,

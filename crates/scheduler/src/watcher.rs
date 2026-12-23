@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn test_watcher_registry() {
-        let mut registry = WatcherRegistry::new();
+        let registry = WatcherRegistry::new();
         assert_eq!(registry.count(), 0);
     }
 }

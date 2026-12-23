@@ -4,6 +4,10 @@
 //! Uses SHA-256 hashing of observation text as cache key.
 //! Implements TTL-based expiration and LRU eviction.
 
+// WIP JEV decision surface: items below are intentionally present ahead of
+// wiring (rule engine, cache stats, learning-loop DB). Module-level allow
+#![allow(dead_code)]
+
 use std::collections::{HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 

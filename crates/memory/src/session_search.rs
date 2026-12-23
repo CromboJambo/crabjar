@@ -223,9 +223,8 @@ mod tests {
 
         idx.index_session(&session_data).unwrap();
 
-        let results = idx.find_past_failures("authentication").unwrap();
+        let _results = idx.find_past_failures("authentication").unwrap();
         // Note: FTS5 search may not match on error_type field specifically,
         // but the test verifies the method works without panicking
-        assert!(results.len() >= 0);
     }
 }

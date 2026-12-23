@@ -171,11 +171,10 @@ impl SandboxManager {
             .get_mut(sandbox_id)
             .ok_or_else(|| format!("Sandbox {sandbox_id} not found"))?;
 
-        if state.worker_id.is_some() {
+        if let Some(existing) = &state.worker_id {
             return Err(format!(
                 "Sandbox {} already assigned to worker {}",
-                sandbox_id,
-                state.worker_id.as_ref().unwrap()
+                sandbox_id, existing
             ));
         }
 

@@ -35,6 +35,10 @@ impl ArtifactType {
         }
     }
 
+    // Infallible parse with defaulting (unknown -> Log), intentionally not
+    // std::str::FromStr (which requires an Err type); inherent name kept for
+    // call-site compatibility.
+    #[allow(clippy::should_implement_trait)]
     #[must_use]
     pub fn from_str(s: &str) -> Self {
         match s {

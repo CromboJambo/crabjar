@@ -6,6 +6,10 @@
 //!
 //! Design principle: Just Enough Variables — minimal decision space per rule.
 
+// WIP JEV decision surface: items below are intentionally present ahead of
+// wiring (rule engine, cache stats, learning-loop DB). Module-level allow
+#![allow(dead_code)]
+
 use serde::{Deserialize, Serialize};
 
 /// A single evaluation rule with keyword matching

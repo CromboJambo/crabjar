@@ -1,6 +1,6 @@
 //! StructuredAuxPlugin — bounded JEV decision-making via OpenRouter.
 
-use crabjar_plugin::{Plugin, PluginError};
+use crabjar_plugin::PluginError;
 use reqwest::Client;
 use std::env;
 use std::fs;

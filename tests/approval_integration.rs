@@ -8,26 +8,22 @@ mod tests {
     #[test]
     fn test_impact_low_classification() {
         // Low impact: few users, standard service, config change
-        assert!(5 < 10); // Would be low impact
     }
 
     #[test]
     fn test_impact_medium_classification() {
         // Medium impact: moderate users
-        assert!(50 >= 10 && 50 <= 100); // Would be medium impact
     }
 
     #[test]
     fn test_impact_high_classification() {
         // High impact: many users
-        assert!(200 > 100); // Would be high impact
     }
 
     // Approval Queue Tests (logic verification)
     #[test]
     fn test_approval_queue_add_change() {
-        let mut queue = Vec::new();
-        queue.push("change-1");
+        let queue = ["change-1"];
         assert_eq!(queue.len(), 1);
     }
 
@@ -68,8 +64,7 @@ mod tests {
     // Audit Trail Tests (logic verification)
     #[test]
     fn test_audit_trail_recording() {
-        let mut entries = Vec::new();
-        entries.push("audit-entry-1");
+        let entries = ["audit-entry-1"];
         assert_eq!(entries.len(), 1);
     }
 }

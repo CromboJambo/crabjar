@@ -19,8 +19,7 @@ async fn test_kev_chat_completion(client: &Client) {
         .send()
         .await;
 
-    if response.is_ok() {
-        let resp = response.unwrap();
+    if let Ok(resp) = response {
         let status = resp.status();
         let body = resp.text().await.unwrap();
         println!("Status: {}", status);
@@ -50,8 +49,7 @@ async fn test_kev_structured_prompt(client: &Client) {
         .send()
         .await;
 
-    if response.is_ok() {
-        let resp = response.unwrap();
+    if let Ok(resp) = response {
         let status = resp.status();
         let body = resp.text().await.unwrap();
         println!("Status: {}", status);

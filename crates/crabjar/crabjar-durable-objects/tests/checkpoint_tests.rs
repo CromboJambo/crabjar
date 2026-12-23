@@ -1,8 +1,6 @@
 //! Tests for durable object checkpointing infrastructure.
 
-use chrono::Utc;
 use serde_json::json;
-use std::fs;
 use std::time::Duration;
 
 use crabjar_durable_objects::{CheckpointConfig, CheckpointStore};
@@ -25,7 +23,7 @@ fn test_checkpoint_store_open_and_create() {
     // Verify checkpoint exists
     let meta = store.get_checkpoint(&id).unwrap().unwrap();
     assert_eq!(meta.task_id, "task-1");
-    assert_eq!(meta.size_bytes > 0, true);
+    assert!(meta.size_bytes > 0);
 }
 
 #[test]
@@ -79,5 +77,5 @@ fn test_checkpoint_config() {
 
     assert_eq!(config.checkpoint_interval, Duration::from_secs(300));
     assert_eq!(config.retention_count, 10);
-    assert_eq!(config.compress, true);
+    assert!(config.compress);
 }

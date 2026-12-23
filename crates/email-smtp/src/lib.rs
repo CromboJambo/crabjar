@@ -68,8 +68,10 @@ impl SmtpEmailProvider {
     /// Create with default Gmail settings.
     #[must_use]
     pub fn gmail(xoauth2_config: Xoauth2Config) -> Self {
-        let mut config = SmtpConfig::default();
-        config.xoauth2_config = Some(xoauth2_config);
+        let config = SmtpConfig {
+            xoauth2_config: Some(xoauth2_config),
+            ..Default::default()
+        };
         Self { config }
     }
 

@@ -141,7 +141,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action::{ActionClass, TestExecutor};
+    use crate::action::TestExecutor;
     use crate::decision::RuleBasedJevEngine;
     use crate::interpretation::HeuristicInterpreter;
     use crate::sensor::DiskUsageSensor;

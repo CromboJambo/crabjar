@@ -34,8 +34,10 @@ impl LifecycleState {
 pub struct CreateVmRequest {
     pub name: String,
     #[serde(default)]
+    #[allow(dead_code)] // accepted on the wire; not yet acted on
     pub description: Option<String>,
     #[serde(default = "default_template")]
+    #[allow(dead_code)] // accepted on the wire; not yet acted on
     pub template: String,
     #[serde(default = "default_vcpus")]
     pub vcpus: u32,
@@ -62,6 +64,7 @@ fn default_memory_mb() -> u64 {
 pub struct SnapshotRequestBody {
     pub name: String,
     #[serde(default)]
+    #[allow(dead_code)] // accepted on the wire; not yet acted on
     pub description: Option<String>,
 }
 

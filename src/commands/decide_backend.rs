@@ -1,6 +1,10 @@
 //! Embedding backend abstraction for JEV semantic decision-making.
 //! Supports llama-server HTTP backend and hash-based fallback.
 
+// WIP JEV decision surface: items below are intentionally present ahead of
+// wiring (rule engine, cache stats, learning-loop DB). Module-level allow
+#![allow(dead_code)]
+
 use serde_json::json;
 
 /// Error type for embedding backend operations.

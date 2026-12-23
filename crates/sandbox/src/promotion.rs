@@ -373,7 +373,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let manager = PromotionManager::new(dir.path().to_path_buf()).unwrap();
 
-        let worker = manager.create_task_worker("test-agent").unwrap();
+        let _worker = manager.create_task_worker("test-agent").unwrap();
         let promoted = manager.promote_to_gig_worker("test-agent").unwrap();
         assert_eq!(promoted.tier, PromotionTier::GigWorker);
     }
@@ -383,7 +383,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let manager = PromotionManager::new(dir.path().to_path_buf()).unwrap();
 
-        let worker = manager.create_task_worker("test-agent").unwrap();
+        let _worker = manager.create_task_worker("test-agent").unwrap();
         manager.promote_to_gig_worker("test-agent").unwrap();
         let promoted = manager.promote_to_dinit_service("test-agent").unwrap();
         assert_eq!(promoted.tier, PromotionTier::DinitService);
@@ -394,7 +394,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let manager = PromotionManager::new(dir.path().to_path_buf()).unwrap();
 
-        let worker = manager.create_task_worker("test-agent").unwrap();
+        let _worker = manager.create_task_worker("test-agent").unwrap();
         manager.promote_to_gig_worker("test-agent").unwrap();
         manager.promote_to_dinit_service("test-agent").unwrap();
         let promoted = manager.promote_to_shared_user("test-agent").unwrap();
@@ -406,7 +406,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let manager = PromotionManager::new(dir.path().to_path_buf()).unwrap();
 
-        let worker = manager.create_task_worker("test-agent").unwrap();
+        let _worker = manager.create_task_worker("test-agent").unwrap();
         manager.promote_to_gig_worker("test-agent").unwrap();
         manager.promote_to_dinit_service("test-agent").unwrap();
         manager.promote_to_shared_user("test-agent").unwrap();

@@ -173,7 +173,7 @@ async fn test_client_default_url() {
     // Verify default URL is set correctly (doesn't connect, just checks config)
     let _client = ClawHubClient::new();
     // Client should be created successfully with default URL
-    assert!(true); // If we got here, construction succeeded
+    // Construction succeeded without panicking — that is the assertion.
 
     // Note: We can't test actual connection without network, so this just verifies
     // the constructor works and doesn't panic

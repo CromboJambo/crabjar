@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -10,9 +11,9 @@ use std::thread;
 use riod_client::{AllocateRequest, RiodClient};
 
 /// Start a mock riod daemon that responds to JSON-RPC requests.
-fn start_mock_daemon(socket_path: &PathBuf) -> Arc<AtomicBool> {
+fn start_mock_daemon(socket_path: &Path) -> Arc<AtomicBool> {
     let running = Arc::new(AtomicBool::new(true));
-    let socket_path = socket_path.clone();
+    let socket_path = socket_path.to_path_buf();
     let running_clone = running.clone();
 
     thread::spawn(move || {

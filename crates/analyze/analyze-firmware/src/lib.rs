@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn test_squashfs_detection() {
-        let squashfs = [b'h', b's', b'q', b's'];
+        let squashfs = *b"hsqs";
         assert_eq!(detect_format(&squashfs), Some("SquashFS".to_string()));
     }
 }

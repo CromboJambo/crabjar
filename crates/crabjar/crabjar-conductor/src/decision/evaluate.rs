@@ -124,31 +124,34 @@ impl JevEvaluator {
         // Compute cache key hash for logging
         let obs_hash = compute_observation_hash(observation, criteria_file);
 
-        // Check cache first for recurring observation patterns
-        let mut cache = self.decision_cache.lock().unwrap();
-        if let Some(cached) = cache.get(observation, criteria_file) {
-            tracing::debug!(
-                "JEV cache hit: {} ({:.1}% hit rate)",
-                &criteria_file[..criteria_file.len().min(40)],
-                cache.hit_rate()
-            );
-
-            // Log cache hit to decision history
-            if let Some(store) = state_store {
-                let _ = store.log_decision(
-                    &obs_hash,
-                    criteria_file,
-                    &cached.option,
-                    cached.confidence,
-                    true,
+        // Check cache first for recurring observation patterns. The guard is
+        // block-scoped so its lifetime ends lexically before the await points
+        // below (clippy::await_holding_lock).
+        {
+            let mut cache = self.decision_cache.lock().unwrap();
+            if let Some(cached) = cache.get(observation, criteria_file) {
+                tracing::debug!(
+                    "JEV cache hit: {} ({:.1}% hit rate)",
+                    &criteria_file[..criteria_file.len().min(40)],
+                    cache.hit_rate()
                 );
-            }
 
-            return Ok(cached);
+                // Log cache hit to decision history
+                if let Some(store) = state_store {
+                    let _ = store.log_decision(
+                        &obs_hash,
+                        criteria_file,
+                        &cached.option,
+                        cached.confidence,
+                        true,
+                    );
+                }
+
+                return Ok(cached);
+            }
         }
 
         // Cache miss - compute decision via embedding API
-        drop(cache); // Release lock before expensive API call
 
         // Load or retrieve cached criteria
         let criteria = self.load_criteria(criteria_file).await?;

@@ -50,7 +50,7 @@ impl Plugin for TestPlugin {
 
     async fn on_action(
         &self,
-        ctx: &PluginContext,
+        _ctx: &PluginContext,
         action: &str,
         data: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, PluginError> {

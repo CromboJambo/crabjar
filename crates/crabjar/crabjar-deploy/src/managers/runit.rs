@@ -83,11 +83,9 @@ impl ServiceManager for RunitManager {
 
     fn disable(&self, name: &str) -> ServiceResult {
         // Disable by renaming the service directory (runit convention)
-        crate::service::exec_command(&format!(
-            "mv {} {}",
-            format!("{}/{}", self.sv_dir, name),
-            format!("{}/{}.disabled", self.sv_dir, name)
-        ))
+        let src = format!("{}/{}", self.sv_dir, name);
+        let dst = format!("{}/{}.disabled", self.sv_dir, name);
+        crate::service::exec_command(&format!("mv {src} {dst}"))
     }
 
     fn list(&self) -> Vec<String> {

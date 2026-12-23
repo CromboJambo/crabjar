@@ -43,6 +43,7 @@ impl AgentStatus {
         }
     }
 
+    #[allow(dead_code)] // WIP GPUI adapter surface
     pub fn label(&self) -> &str {
         match self {
             AgentStatus::Idle => "IDLE",
@@ -96,6 +97,7 @@ impl CrabjarAgent {
 /// The CrabjarSurfaceAdapter translates conductor API state into herdr protocol
 /// surface patches for GPUI rendering.
 pub struct CrabjarSurfaceAdapter {
+    #[allow(dead_code)] // WIP: carried for future correlation
     boot_id: String,
     projection_revision: u64,
     surface_revision: u64,
@@ -128,6 +130,7 @@ impl CrabjarSurfaceAdapter {
     }
 
     /// Generate a surface patch JSON from current adapter state.
+    #[allow(dead_code)] // WIP GPUI adapter surface
     pub fn generate_patch(&mut self) -> serde_json::Value {
         let agents_vec: Vec<serde_json::Value> = self
             .agents

@@ -7,6 +7,8 @@ use super::podman::execute_in_podman_container;
 use crate::project_loader::ProjectLoader;
 
 /// Execute command through the full pipeline: guard gate → telemetry → execution → outcome.
+// 8 args mirror the exec pipeline's input surface (board_router.rs precedent).
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_exec(
     command: &str,
     args: &[String],

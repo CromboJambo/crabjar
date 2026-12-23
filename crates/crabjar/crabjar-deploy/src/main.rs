@@ -14,7 +14,7 @@
 use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -179,7 +179,7 @@ fn build_release(package: &str) -> Result<PathBuf, String> {
 }
 
 /// Generate machine-specific configuration.
-fn generate_config(machine_id: &str, version: &str, data_dir: &PathBuf) -> String {
+fn generate_config(machine_id: &str, version: &str, data_dir: &Path) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

@@ -204,7 +204,7 @@ mod tests {
 
         // Spawn two jobs — both workers busy
         let (id1, h1) = pool.spawn(|| "job1".to_string()).unwrap();
-        let (id2, h2) = pool.spawn(|| "job2".to_string()).unwrap();
+        let (_id2, h2) = pool.spawn(|| "job2".to_string()).unwrap();
         assert_eq!(pool.busy_workers(), 2);
 
         // Third spawn should fail (no available workers)
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(pool.busy_workers(), 1);
 
         // Now we can spawn again
-        let (id3, h3) = pool.spawn(|| "job3".to_string()).unwrap();
+        let (_id3, h3) = pool.spawn(|| "job3".to_string()).unwrap();
         assert_eq!(pool.busy_workers(), 2);
 
         // Clean up handles

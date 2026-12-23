@@ -269,12 +269,7 @@ fn find_grammar_file(name: &str) -> Option<PathBuf> {
             name
         )),
     ];
-    for path in candidates {
-        if path.exists() {
-            return Some(path);
-        }
-    }
-    None
+    candidates.into_iter().find(|path| path.exists())
 }
 
 /// Convert a byte offset to a line number (1-indexed).

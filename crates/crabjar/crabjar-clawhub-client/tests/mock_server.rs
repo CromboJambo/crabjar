@@ -25,6 +25,7 @@ pub struct TestSkill {
 pub struct MockRegistryServer {
     addr: String,
     handle: JoinHandle<()>,
+    #[allow(dead_code)] // fixture state; served via static responses for now
     skills: Arc<Mutex<Vec<TestSkill>>>,
 }
 

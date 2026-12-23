@@ -53,7 +53,7 @@ fn benchmark_condition(_name: &str, condition: &str, targets: &[EvaluationTarget
     let start = Instant::now();
 
     for target in targets {
-        evaluate_condition(target, condition);
+        let _ = evaluate_condition(target, condition);
     }
 
     start.elapsed()

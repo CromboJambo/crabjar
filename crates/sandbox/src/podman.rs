@@ -283,7 +283,7 @@ mod tests {
             .expect("failed to start container");
 
         let result = sandbox
-            .exec_in_container(&container_id, &[&"echo", &"hello from podman sandbox"])
+            .exec_in_container(&container_id, &["echo", "hello from podman sandbox"])
             .expect("failed to exec in container");
         assert!(result.stdout.contains("hello from podman sandbox"));
 
@@ -298,9 +298,8 @@ mod tests {
     #[test]
     fn test_list_containers() {
         let sandbox = PodmanSandbox::new(PodmanConfig::default());
-        let containers = sandbox
+        let _containers = sandbox
             .list_containers()
             .expect("failed to list containers");
-        assert!(containers.len() >= 0);
     }
 }

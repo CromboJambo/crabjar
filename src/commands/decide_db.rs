@@ -6,6 +6,10 @@
 //! - Confidence drift detection
 //! - Cache persistence across process restarts
 
+// WIP JEV decision surface: items below are intentionally present ahead of
+// wiring (rule engine, cache stats, learning-loop DB). Module-level allow
+#![allow(dead_code, clippy::type_complexity)]
+
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 

@@ -82,7 +82,7 @@ impl Plugin for TestPlugin {
         Ok(())
     }
 
-    async fn on_show(&self, ctx: &PluginContext) -> Result<(), PluginError> {
+    async fn on_show(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
         self.events_received.write().await.push("shown".to_string());
         Ok(())
     }
@@ -93,7 +93,7 @@ impl Plugin for TestPlugin {
 
     async fn on_action(
         &self,
-        ctx: &PluginContext,
+        _ctx: &PluginContext,
         action: &str,
         data: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, PluginError> {
@@ -224,9 +224,10 @@ async fn test_event_bus_broadcast_scale() {
     // Check that most subscribers received it (allow some lag)
     let mut received_count = 0;
     for sub in &mut subscribers {
-        match tokio::time::timeout(tokio::time::Duration::from_millis(10), sub.recv()).await {
-            Ok(Ok(_)) => received_count += 1,
-            _ => {}
+        if let Ok(Ok(_)) =
+            tokio::time::timeout(tokio::time::Duration::from_millis(10), sub.recv()).await
+        {
+            received_count += 1;
         }
     }
 

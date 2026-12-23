@@ -101,9 +101,11 @@ pub fn generate_token(
 pub fn validate_token(token: &str) -> Result<ConductorClaims, AuthError> {
     let secret = get_secret()?;
 
-    let mut validation = Validation::default();
     // We check expiration manually to provide better error messages
-    validation.validate_exp = false;
+    let validation = Validation {
+        validate_exp: false,
+        ..Default::default()
+    };
 
     let key = DecodingKey::from_secret(secret.as_bytes())
         .map_err(|e| AuthError::InvalidToken(e.to_string()))?;

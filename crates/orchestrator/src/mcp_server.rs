@@ -84,6 +84,7 @@ impl OrchestratorMcpServer {
 /// that gap by boxing each concrete session type.
 #[derive(Debug)]
 pub enum SessionState {
+    #[allow(dead_code)] // typestate bridge: sessions currently start at Planning
     Idle(IdleSession),
     Planning(crate::typestate::PlanningSession),
     Executing(crate::typestate::ExecutingSession),

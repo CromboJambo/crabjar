@@ -40,9 +40,9 @@ fn render_section_returns_json() {
         "# Test\n\n## Target Section\n\nContent here.\n",
     );
 
-    let renderer = Renderer::new(&conn);
+    let _renderer = Renderer::new(&conn);
     // Need to get the section ID first — use query_by_section to find it
-    let querier = agent_context::state_docs::querier::StateDocQuerier::new(
+    let _querier = agent_context::state_docs::querier::StateDocQuerier::new(
         Connection::open_in_memory().unwrap(),
         PathBuf::from("/tmp"),
     );

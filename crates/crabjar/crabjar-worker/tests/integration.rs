@@ -11,7 +11,7 @@ const CONDUCTOR_URL: &str = "http://localhost:8092";
 const CONDUCTOR_BINARY: &str = "../target/release/crabjar-conductor";
 
 fn start_conductor() -> Result<std::process::Child, Box<dyn std::error::Error>> {
-    let temp_dir = tempfile::tempdir()?.into_path();
+    let temp_dir = tempfile::tempdir()?.keep();
 
     // Kill any existing conductor on this port
     Command::new("pkill")
@@ -110,6 +110,7 @@ fn test_worker_registration() {
     println!("✓ Worker registered: {}", worker_id.unwrap());
 
     conductor.kill().ok();
+    conductor.wait().ok();
 }
 
 #[ignore] // Requires ../target/release/crabjar-conductor to be built
@@ -126,6 +127,7 @@ fn test_worker_polling() {
     println!("✓ Worker polling works");
 
     conductor.kill().ok();
+    conductor.wait().ok();
 }
 
 #[ignore] // Requires ../target/release/crabjar-conductor to be built
@@ -148,6 +150,7 @@ fn test_multiple_workers() {
     println!("✓ Multiple workers registered with unique IDs");
 
     conductor.kill().ok();
+    conductor.wait().ok();
 }
 
 #[ignore] // Requires ../target/release/crabjar-conductor to be built
@@ -178,4 +181,5 @@ fn test_worker_capabilities() {
     println!("✓ Worker with capabilities registered: {}", body);
 
     conductor.kill().ok();
+    conductor.wait().ok();
 }

@@ -53,8 +53,7 @@ mod tests {
     fn test_create_service_manager() {
         let mgr = create_service_manager();
         // Should not panic and should return a valid manager
-        let services = mgr.list();
-        assert!(services.len() == 0 || services.len() > 0);
+        let _services = mgr.list();
     }
 
     #[test]

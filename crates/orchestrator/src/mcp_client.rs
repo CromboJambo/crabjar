@@ -238,6 +238,7 @@ impl McpPool {
     }
 
     /// Disconnect from an MCP server.
+    #[allow(dead_code)] // WIP MCP client surface
     pub fn disconnect(&mut self, name: &str) -> Result<(), McpError> {
         if let Some(_client) = self.clients.remove(name) {
             // The client is dropped here; the RunningService's DropGuard
@@ -256,6 +257,7 @@ impl McpPool {
     }
 
     /// Find which server provides a given tool.
+    #[allow(dead_code)] // WIP MCP client surface
     pub fn find_server_for_tool(&self, prefixed_name: &str) -> Option<(&str, &str)> {
         self.tool_registry
             .get(prefixed_name)
@@ -274,6 +276,7 @@ impl McpPool {
     ///
     /// Returns the text result from the MCP server.
     /// If the tool is not found, includes fuzzy suggestions in the error.
+    #[allow(dead_code)] // WIP MCP client surface
     pub async fn call_tool(
         &self,
         prefixed_name: &str,
@@ -363,6 +366,7 @@ impl McpPool {
     }
 
     /// Disconnect from all servers.
+    #[allow(dead_code)] // WIP MCP client surface
     pub fn disconnect_all(&mut self) {
         let names: Vec<String> = self.clients.keys().cloned().collect();
         for name in names {
@@ -373,6 +377,7 @@ impl McpPool {
     }
 
     /// Get the number of connected servers.
+    #[allow(dead_code)] // WIP MCP client surface
     pub fn len(&self) -> usize {
         self.clients.len()
     }
@@ -717,6 +722,7 @@ fn coerce_arg_to_schema_type(
 #[derive(Clone)]
 pub struct McpDiscoveryDaemon {
     /// Interval between discovery polls.
+    #[allow(dead_code)] // WIP: daemon not yet started
     interval: Duration,
     /// Handle to cancel the background task (shared via Arc for Clone).
     cancel_handle: Option<Arc<tokio::sync::watch::Sender<bool>>>,

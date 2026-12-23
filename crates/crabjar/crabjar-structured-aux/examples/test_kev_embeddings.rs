@@ -15,8 +15,7 @@ async fn test_embedding_generation(client: &Client) {
         .send()
         .await;
 
-    if response.is_ok() {
-        let resp = response.unwrap();
+    if let Ok(resp) = response {
         let status = resp.status();
         let body = resp.text().await.unwrap();
         println!("Status: {}", status);
@@ -84,8 +83,7 @@ async fn test_code_embedding(client: &Client) {
         .send()
         .await;
 
-    if response.is_ok() {
-        let resp = response.unwrap();
+    if let Ok(resp) = response {
         let status = resp.status();
         println!("Status: {}", status);
         println!("✓ Successfully embedded code snippet");

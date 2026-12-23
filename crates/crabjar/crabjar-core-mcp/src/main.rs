@@ -177,12 +177,11 @@ impl CoreToolsServer {
         let req = params.0;
         let path = expand_path(&req.path);
 
-        if let Some(parent) = path.parent() {
-            if !parent.exists() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    return format!("Error creating parent directories: {}", e);
-                }
-            }
+        if let Some(parent) = path.parent()
+            && !parent.exists()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            return format!("Error creating parent directories: {}", e);
         }
 
         match fs::write(&path, &req.content) {

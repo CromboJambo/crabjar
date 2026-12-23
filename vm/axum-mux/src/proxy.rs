@@ -61,6 +61,8 @@ fn extract_token(headers: &HeaderMap, query: &HashMap<String, String>) -> Option
 
 /// Verifies the request's token matches the VM's configured token.
 /// If no token is configured, any request is accepted (open access).
+// Response-as-error is the axum idiom; boxing would ripple through ? propagation.
+#[allow(clippy::result_large_err)]
 fn check_auth(
     vm: &Vm,
     headers: &HeaderMap,

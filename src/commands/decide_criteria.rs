@@ -16,6 +16,7 @@ pub enum CriteriaError {
     #[error("Validation failed: {0}")]
     Validation(String),
     #[error("Schema validation errors: {0:?}")]
+    #[allow(dead_code)] // WIP: schema-validation path not yet wired
     Schema(Vec<String>),
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),

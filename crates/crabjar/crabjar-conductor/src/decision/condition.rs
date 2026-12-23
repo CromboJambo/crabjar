@@ -25,8 +25,8 @@ pub fn evaluate_condition(target: &EvaluationTarget, condition: &str) -> bool {
     }
 
     // Handle negation of simple comparisons: !field == value
-    if expr.starts_with('!') {
-        let rest = expr[1..].trim();
+    if let Some(after_bang) = expr.strip_prefix('!') {
+        let rest = after_bang.trim();
         if rest.contains("==") || rest.contains("!=") {
             return !evaluate_condition(target, rest);
         }

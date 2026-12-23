@@ -5,7 +5,6 @@
 //! Run with: cargo bench -p crabjar-benchmarks --bench memory_profile
 
 use std::fs;
-use std::process;
 
 use crabjar_guard::{ContextBudget, ExecutionGate, GateContext, GuardDb, TrustScore};
 

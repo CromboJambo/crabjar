@@ -31,6 +31,8 @@ fn create_skill(
     Ok(())
 }
 
+// Unwired test — candidate for #[test] once the scanner API stabilizes.
+#[allow(dead_code)]
 fn test_scan_clean_skill() {
     let scanner = SkillScanner::new();
     let dir = tempdir().unwrap();
