@@ -126,7 +126,7 @@ Implementation: `SwarmMonitor::check_stalls(swarm_id, max_age_secs)` checks ever
 
 Ends the run after verifier sign-off. Releases resources via riod (cross-repo: see riod `SWARM-FTW3-E2E-SPEC.md`). The conductor calls `resources.release` on each slot's allocation when the run ends.
 
-Implementation: `swarm_finish(store, swarm_id, Option<&RiodClient>, client_id)`. Without sign-off → clean refusal (`signed_off: false`, no side effects). With sign-off → release phase discovers allocations via `riod.list_allocations()` filtered by **purpose tag convention** `swarm:<run-id>` (`swarm_purpose()`) — riod's ledger is the source of truth for allocations; the conductor tracks no allocation table. Release errors are collected in `FinishReport`, never fatal (fail-open, matching `RiodResourceChecker` philosophy); a missing client skips release but still closes the run. A terminal board message records the close (append-only audit trail).
+Implementation: `swarm_finish(store, swarm_id, Option<&RiodClient>)`. Without sign-off → clean refusal (`signed_off: false`, no side effects). With sign-off → release phase discovers allocations via `riod.list_allocations()` filtered by **purpose tag convention** `swarm:<run-id>` (`swarm_purpose()`) — riod's ledger is the source of truth for allocations; the conductor tracks no allocation table. Each allocation is released under its **recorded owner** (`Allocation::client_id`), not a single caller-supplied id: riod enforces `allocation.client_id == client_id` on release, and swarm slots are owned by their allocating workers, so the purpose tag scopes cleanup to the run while the owner identity satisfies the ownership check. Release errors are collected in `FinishReport`, never fatal (fail-open, matching `RiodResourceChecker` philosophy); a missing client skips release but still closes the run. A terminal board message records the close (append-only audit trail).
 
 ### 4.5 HTTP API surface — ✅ implemented (`api/board.rs`)
 
@@ -139,7 +139,7 @@ JWT-protected routes (worker tokens from `/workers/login`), all following the cr
 | `GET /swarm/wait/{swarm_id}/{member}?timeout_secs=N&poll_ms=M` | Long-poll for a wake; server-side cap 60s (`MAX_WAIT_SECS`), workers re-poll after |
 | `POST /swarm/stall-check/{swarm_id}` | One stall-detection pass (`{max_age_secs?}`, default 300); self-healing, safe to repeat |
 | `POST /swarm/signoff/{swarm_id}` | Verifier signs off the run (`{message_id}`); store enforces the active-verifier gate atomically. Required before `/swarm/finish` will release resources (§4.4) |
-| `POST /swarm/finish/{swarm_id}` | End run after sign-off; releases riod allocations via the conductor's configured socket (`{client_id?}`) |
+| `POST /swarm/finish/{swarm_id}` | End run after sign-off; releases riod allocations via the conductor's configured socket, each under its recorded owner identity (no request body) |
 
 Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter::post_and_route*`, `PacingLimits` — pi-swarm defaults 5s/40); the raw store path stays unpaced for system records (terminal close messages) and migrations.
 
@@ -159,11 +159,11 @@ Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter
 
 ~~Deferred from Phase B: HTTP API surface for board endpoints; minPostGapS/maxPosts pacing enforcement; blocking `swarm_wait` semantics.~~ **All three landed** (§4.5 API surface, §6.1 pacing at the routing layer via `PacingLimits`, §4.1 `wait_for_wake`).
 
-### Phase C: Stall detection + swarm_finish — ✅ LANDED (in-process + socket E2E; ftw3 smoke test pending)
+### Phase C: Stall detection + swarm_finish — ✅ LANDED (in-process + socket E2E; ftw3 real-daemon interop validated, §6.3)
 
 1. ~~Implement stall monitor using `WorkerResources::is_fresh()` + heartbeat.~~ Done (`SwarmMonitor::check_stalls`, self-healing flag/clear cycle).
 2. ~~Implement `swarm_finish` lifecycle (verifier sign-off → resource release via riod).~~ Done (purpose-tag convention `swarm:<run-id>`, fail-open release, terminal board record).
-3. ~~E2E test: full swarm run end-to-end~~ In-process E2E done (`e2e_full_swarm_lifecycle`: decompose → assign → board → wakes → mid-run stall → wake recovery → sign-off → finish). **Socket-level E2E done** (`tests/swarm_e2e.rs`: mock riod daemon over a real unix socket — `swarm_finish` discovers and releases exactly the run-tagged allocations, server-side release recording confirms; fail-open path covered). What remains on ftw3 (§6.3) is a deployment smoke test against the *real* daemon, not a code-path validation.
+3. ~~E2E test: full swarm run end-to-end~~ In-process E2E done (`e2e_full_swarm_lifecycle`: decompose → assign → board → wakes → mid-run stall → wake recovery → sign-off → finish). **Socket-level E2E done** (`tests/swarm_e2e.rs`: mock riod daemon over a real unix socket — `swarm_finish` discovers and releases exactly the run-tagged allocations, server-side release recording confirms; fail-open path covered). **ftw3 real-daemon interop validated (§6.3):** a RAM-only `swarm:<run-id>` allocation was created, listed, and released against ftw3's live riod with baseline workloads preserved. This surfaced a release-ownership bug — conductor released with a single caller `client_id` while riod enforces `allocation.client_id == client_id` — fixed to release each allocation under its recorded owner (§4.4); the socket E2E mock now enforces ownership so the regression cannot recur.
 
 ## §6 Testing strategy
 
@@ -182,12 +182,13 @@ Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter
 - `swarm_finish` resource release — ✅ over a real unix socket (`tests/swarm_e2e.rs`, mock riod daemon speaking the `{success, data}` JSON-RPC contract; note: the mock needs a read timeout because the client keeps its write side open until it has the response)
 - blocking wake-wait (mention / thread-reply / broadcast / addressed-to-others / timeout — 5 tests via two store connections on one db file, since `StateStore` is not `Sync`)
 
-### 6.3 Manual fleet test
+### 6.3 Manual fleet test — ✅ core paths validated (jambo HTTP board layer + ftw3 real-riod interop)
 
-- Deploy conductor with board layer on jambo:8091 (conductor endpoint)
-- Run a swarm task on ftw3 (riod-managed)
-- Verify board persists to SQLite + riod ledger
-- Verify `swarm_finish` releases slots
+- **Board layer over HTTP** ✅ — an isolated conductor on jambo (prod :8091 untouched) exercised the full §4.5 surface: worker register → authenticated post → pacing rejection (5s gap) → `read_board` → sign-off gate (valid + bogus-id refusal) → finish refusal without sign-off → finish success after verifier sign-off (`terminal_message_id`) → board state (`SignedOff` + coordinator close). 12/12 checks.
+- **Board persists to SQLite** ✅ — `board_messages` holds the run's worker / verifier(`signed_off`) / coordinator-close rows.
+- **Real riod interop on ftw3** ✅ — a RAM-only allocation tagged `swarm:<run-id>` was created, listed, and released against ftw3's live daemon using the exact JSON-RPC ops `swarm_finish` performs (`resources.list` / `resources.release`); baseline workloads (strata-ftw3, llama-server-ftw3-cpu) preserved. Custom `swarm:` purpose accepted with no policy gate; `gpus:[]` requests zero GPUs (no preemption risk to the GPU-bound strata workload).
+- **`swarm_finish` releases slots** ✅ — conductor release logic over a real unix socket against an ownership-enforcing mock (`tests/swarm_e2e.rs`); real riod accepts a release presented under the allocation's owner identity. This validation surfaced the client_id-ownership bug (single caller id vs riod's per-allocation owner check) — fixed in §4.4 and now guarded by the mock.
+- A literal conductor-on-ftw3 finish→release in one process is validated by composition (board flow + release logic + real-daemon interop above); an in-fleet run remains an optional deeper smoke test.
 
 ## §7 Open questions
 

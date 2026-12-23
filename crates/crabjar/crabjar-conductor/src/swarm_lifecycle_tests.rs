@@ -134,7 +134,7 @@ fn finish_refuses_without_signoff() {
         )
         .unwrap();
 
-    let report = swarm_finish(&store, &goal.id, None, "conductor").unwrap();
+    let report = swarm_finish(&store, &goal.id, None).unwrap();
     assert!(!report.signed_off);
     assert!(report.terminal_message_id.is_none());
     // No side effects: board unchanged.
@@ -156,7 +156,7 @@ fn finish_posts_terminal_message_after_signoff() {
         .unwrap();
     store.mark_signed_off(&signoff.id).unwrap();
 
-    let report = swarm_finish(&store, &goal.id, None, "conductor").unwrap();
+    let report = swarm_finish(&store, &goal.id, None).unwrap();
     assert!(report.signed_off);
     assert!(report.released.is_empty()); // no riod client → release skipped
     assert!(report.terminal_message_id.is_some());
@@ -283,7 +283,7 @@ fn e2e_full_swarm_lifecycle() {
     store.mark_signed_off(&signoff.message.id).unwrap();
 
     // 7. swarm_finish closes the run (no riod client → board-only close).
-    let finish = swarm_finish(&store, &goal.id, None, "conductor").unwrap();
+    let finish = swarm_finish(&store, &goal.id, None).unwrap();
     assert!(finish.signed_off);
     assert!(finish.terminal_message_id.is_some());
 

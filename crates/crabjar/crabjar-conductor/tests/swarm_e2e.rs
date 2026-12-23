@@ -20,10 +20,10 @@ use crabjar_conductor::state_store::{BoardRole, StateStore};
 use crabjar_conductor::swarm_lifecycle::swarm_finish;
 
 /// One mock allocation as the daemon's `resources.list` would return it.
-fn alloc_json(id: &str, purpose: &str) -> serde_json::Value {
+fn alloc_json(id: &str, purpose: &str, client_id: &str) -> serde_json::Value {
     json!({
         "id": id,
-        "client_id": "conductor",
+        "client_id": client_id,
         "purpose": purpose,
         "gpus": [0],
         "cpu_percent": 25.0,
@@ -47,6 +47,15 @@ fn start_mock_daemon(
         let _ = std::fs::remove_file(&socket_path);
         let listener = UnixListener::bind(&socket_path).expect("bind mock riod socket");
 
+        // Run-tagged slots are owned by their (distinct) workers; the unrelated
+        // one by a manual client. conductor must release each as its recorded
+        // owner — real riod rejects a release whose client_id != allocation's.
+        let allocations = vec![
+            alloc_json("alloc-swarm-a", &format!("swarm:{run_id}"), "worker-alpha"),
+            alloc_json("alloc-other", "manual-job", "manual-client"),
+            alloc_json("alloc-swarm-b", &format!("swarm:{run_id}"), "worker-beta"),
+        ];
+
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             // Read timeout: the client keeps its write side open until it has
@@ -66,35 +75,71 @@ fn start_mock_daemon(
             let request: serde_json::Value = serde_json::from_slice(&buffer).unwrap_or_default();
             let method = request["method"].as_str().unwrap_or("");
 
-            let data = match method {
+            let response = match method {
                 "resources.list" => json!({
-                    "allocations": [
-                        alloc_json("alloc-swarm-a", &format!("swarm:{run_id}")),
-                        alloc_json("alloc-other", "manual-job"),
-                        alloc_json("alloc-swarm-b", &format!("swarm:{run_id}")),
-                    ],
-                    "count": 3,
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "success": true,
+                        "data": {
+                            "allocations": allocations.clone(),
+                            "count": allocations.len(),
+                        },
+                    },
                 }),
                 "resources.release" => {
                     let id = request["params"]["allocation_id"]
                         .as_str()
                         .unwrap_or("")
                         .to_string();
-                    releases.lock().unwrap().push(id.clone());
-                    json!({
-                        "released": id,
-                        "client_id": request["params"]["client_id"],
-                        "gpus_freed": [0],
-                    })
+                    let presented = request["params"]["client_id"].as_str().unwrap_or("");
+                    // Enforce riod's ownership rule: only the owner may release.
+                    let owner = allocations
+                        .iter()
+                        .find(|a| a["id"].as_str() == Some(id.as_str()))
+                        .and_then(|a| a["client_id"].as_str());
+                    match owner {
+                        Some(owner) if owner == presented => {
+                            releases.lock().unwrap().push(id.clone());
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "result": {
+                                    "success": true,
+                                    "data": {
+                                        "released": id,
+                                        "client_id": presented,
+                                        "gpus_freed": [0],
+                                    },
+                                },
+                            })
+                        }
+                        Some(owner) => json!({
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "error": {
+                                "code": -32000,
+                                "message": format!(
+                                    "NotAllocationOwner: presented '{presented}', owner '{owner}'"
+                                ),
+                            },
+                        }),
+                        None => json!({
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "error": {
+                                "code": -32000,
+                                "message": format!("AllocationNotFound: {id}"),
+                            },
+                        }),
+                    }
                 }
-                _ => json!({}),
+                _ => json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": { "success": true, "data": {} },
+                }),
             };
-
-            let response = json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": { "success": true, "data": data },
-            });
             // Newline-terminated: the client reads one line per request.
             let _ = stream.write_all(response.to_string().as_bytes());
             let _ = stream.write_all(b"\n");
@@ -131,7 +176,7 @@ fn swarm_finish_releases_run_allocations_over_socket() {
         .unwrap();
     store.mark_signed_off(&signoff.id).unwrap();
 
-    let report = swarm_finish(&store, &goal.id, Some(&client), "conductor").unwrap();
+    let report = swarm_finish(&store, &goal.id, Some(&client)).unwrap();
 
     assert!(report.signed_off);
     // Exactly the two run-tagged allocations — the unrelated one untouched.
@@ -178,7 +223,7 @@ fn swarm_finish_fails_open_when_riod_unreachable() {
         .unwrap();
     store.mark_signed_off(&signoff.id).unwrap();
 
-    let report = swarm_finish(&store, &goal.id, Some(&client), "conductor").unwrap();
+    let report = swarm_finish(&store, &goal.id, Some(&client)).unwrap();
 
     assert!(report.signed_off);
     assert!(report.released.is_empty());

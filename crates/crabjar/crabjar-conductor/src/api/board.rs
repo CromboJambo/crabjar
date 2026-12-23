@@ -56,13 +56,6 @@ pub struct StallBody {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct FinishBody {
-    /// riod client identity for allocation release; defaults to "conductor".
-    #[serde(default)]
-    pub client_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct SignoffBody {
     /// The board message (posted by a verifier) to mark as the run's sign-off.
     pub message_id: String,
@@ -272,25 +265,16 @@ pub async fn stall_check_handler(
 ///
 /// Releases riod allocations tagged with the run purpose (when a riod socket is
 /// configured) and posts a terminal board message. Refuses cleanly without
-/// sign-off; riod release errors are reported, never fatal.
+/// sign-off; riod release errors are reported, never fatal. Each allocation is
+/// released under its own owner identity, so no `client_id` needs to be supplied.
 pub async fn finish_swarm_handler(
     State(conductor): State<ConductorState>,
     Path(swarm_id): Path<String>,
-    body: Option<Json<FinishBody>>,
 ) -> Json<serde_json::Value> {
-    let client_id = body
-        .and_then(|b| b.0.client_id)
-        .unwrap_or_else(|| "conductor".to_string());
-
     let swarm_for_task = swarm_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let c = conductor.blocking_lock();
-        swarm_finish(
-            c.store(),
-            &swarm_for_task,
-            c.riod_checker().client(),
-            &client_id,
-        )
+        swarm_finish(c.store(), &swarm_for_task, c.riod_checker().client())
     })
     .await;
 

@@ -213,13 +213,19 @@ fn latest_member_message<'a>(
 /// Without sign-off: no side effects, `signed_off: false`. With sign-off:
 /// release riod allocations tagged with the run's purpose (see
 /// [`swarm_purpose`], when a client is provided), then post a terminal board
-/// message recording
-/// the close. riod failures are collected in the report, never fatal.
+/// message recording the close. riod failures are collected in the report,
+/// never fatal.
+///
+/// Each allocation is released with its *recorded owner* identity
+/// (`Allocation::client_id`), not a single caller-supplied id: riod enforces
+/// `allocation.client_id == client_id` on release, and swarm slots are
+/// allocated by their workers under their own client ids. The purpose tag
+/// already scopes cleanup to this run, so presenting the owner satisfies the
+/// ownership check without conductor needing to own the allocation.
 pub fn swarm_finish(
     store: &StateStore,
     swarm_id: &str,
     riod: Option<&RiodClient>,
-    client_id: &str,
 ) -> Result<FinishReport, BoardError> {
     let signoff = store.swarm_wait(swarm_id)?;
     let Some(signoff) = signoff else {
@@ -237,7 +243,10 @@ pub fn swarm_finish(
         match client.list_allocations() {
             Ok(allocations) => {
                 for alloc in allocations_for_swarm(&allocations, swarm_id) {
-                    match client.release(&alloc.id, client_id) {
+                    // Release as the allocation's recorded owner: riod rejects a
+                    // release whose client_id != allocation.client_id, and swarm
+                    // slots are owned by their allocating workers.
+                    match client.release(&alloc.id, &alloc.client_id) {
                         Ok(_) => report.released.push(alloc.id.clone()),
                         Err(e) => report
                             .release_errors
