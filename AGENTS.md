@@ -125,7 +125,7 @@ Parameter names must match column names, not semantic intent. Semantic naming dr
 
 - **Run clippy before every commit** — fix all warnings immediately. A warning today is a blocker tomorrow when CI runs `-D warnings`.
 - **Dev vs CI linting**: In development, run `cargo clippy` (warnings only) for fast feedback. Reserve `-- -D warnings` for the pre-commit/CI check where you declare "this is clean enough to ship."
-- **Understand your lint groups**: `[workspace.lints.clippy]` enables `all` and `pedantic` as warnings. If a pedantic lint is genuinely noisy for your API design patterns (e.g., `too_many_arguments`), add it to the allow list in `Cargo.toml` rather than fighting it function-by-function with `#[allow(...)]`.
+- **Understand your lint groups**: `[workspace.lints.clippy]` enables `all` as warnings; `pedantic` is currently allow-listed workspace-wide (2026-12-23 CI-alignment pass: ~350-warning debt inventory dominated by `cast_possible_truncation`, `uninlined_format_args`, `must_use_candidate`, `match_same_arms`). Ratchet policy: clean up per-crate (`cargo clippy --fix` for the mechanical lints first), then re-enable pedantic groups here — same grandfather-and-shrink pattern as `scripts/module-sizes-allowlist.txt`. If a pedantic lint is genuinely noisy for your API design patterns (e.g., `too_many_arguments`), add it to the allow list in `Cargo.toml` rather than fighting function-by-function with `#[allow(...)]`.
 - **Never use `-D warnings` casually** — it's a gate, not a dev tool. It turns every clippy pedantic warning into an error and will block progress on unrelated work.
 
 ## Module Size Governance

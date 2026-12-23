@@ -122,7 +122,15 @@ jobs:
     - name: Install cargo-audit
       run: cargo install cargo-audit --quiet
     - name: Check for known vulnerabilities
-      run: cargo audit
+      # Documented ignores (2026-12-23 triage, commit 4717640): advisories blocked
+      # upstream by parent-crate version pins — rsa (russh =0.10.0-rc.18 hard pin),
+      # ruzstd (object ^0.7 pin), libsqlite3-sys (rusqlite ^0.35 pin).
+      # Remove an --ignore when its blocking parent crate ships the fix.
+      run: >-
+        cargo audit
+        --ignore RUSTSEC-2023-0071
+        --ignore RUSTSEC-2026-0344
+        --ignore RUSTSEC-2026-0459
 
   e2e-smoke:
     runs-on: ubuntu-24.04

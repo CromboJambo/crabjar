@@ -104,7 +104,7 @@ refresh-docs:
     @echo "=== Manual update required — see above for live data ==="
 
 # Dependency audit suite (optional, stricter layer)
-# Run locally before PR or on demand. Not part of default CI to avoid noise.
+# Run locally before PR or on demand. Per-push gating lives in rust.yml (security-audit).
 dep-audit:
     @echo "=== Dependency Audit Suite ==="
     @echo ""
@@ -112,7 +112,9 @@ dep-audit:
     @cargo declared --path . 2>&1 || true
     @echo ""
     @echo "2. Vulnerability Scan (audit):"
-    @cargo audit --all-targets 2>&1 || true
+    # --all-targets is not a cargo-audit flag (it silently did nothing before);
+    # ignores mirror CI: rsa/russh, ruzstd/object, libsqlite3-sys/rusqlite pins.
+    @cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0344 --ignore RUSTSEC-2026-0459 2>&1 || true
     @echo ""
     @echo "3. License Compliance (deny):"
     @cargo deny check licenses 2>&1 || true

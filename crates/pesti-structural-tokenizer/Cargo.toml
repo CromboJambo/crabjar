@@ -24,3 +24,28 @@ criterion = { workspace = true }
 [[example]]
 name = "demo"
 path = "examples/demo.rs"
+
+# Vendored from github.com/CromboJambo/pesti — a synced copy for CI
+# self-containment, not developed here. Its lint debt is tracked upstream;
+# these allows keep the workspace `-D warnings` gate focused on first-party
+# code without forking style into the vendored source. They apply to every
+# target of the package (lib, tests, examples). Re-review this list on every
+# re-vendoring sync (same grandfather-and-shrink policy as
+# scripts/module-sizes-allowlist.txt).
+[lints.clippy]
+collapsible_if = "allow"
+collapsible_match = "allow"
+if_same_then_else = "allow"
+implicit_saturating_sub = "allow"
+manual_map = "allow"
+needless_borrow = "allow"
+print_literal = "allow"
+result_large_err = "allow"
+single_char_add_str = "allow"
+single_match = "allow"
+unnecessary_map_or = "allow"
+unnecessary_sort_by = "allow"
+vec_init_then_push = "allow"
+
+[lints.rust]
+unused_imports = "allow"

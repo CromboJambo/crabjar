@@ -30,3 +30,25 @@ tests/cli.rs
 tests/e2e/full.rs
 crates/crabjar/tool_registry/src/schema.rs
 crates/crabjar/tool_registry/src/tool_registry.rs
+
+# --- 2026-12-23 CI-alignment pass ------------------------------------------
+# Grandfathered pre-existing offenders surfaced by the gate during CI cleanup.
+# All last touched Nov 24 - Dec 11 (pesti vendoring 02ab6f0, orchestrator
+# feature work daa6f8b/7bfe510/7a5bf4a, workspace fmt reformat 43effcf);
+# none introduced by the December swarm-board work. Policy unchanged: split a
+# module and delete its line — this section should shrink to zero over time.
+# NOTE: crates/pesti-structural* are VENDORED upstream code; splitting them
+# diverges from upstream, so they stay allowlisted unless re-vendoring brings
+# them under the threshold.
+crates/pesti-structural-tokenizer/src/lib.rs
+crates/orchestrator/src/mcp_client.rs
+crates/orchestrator/src/typestate.rs
+crates/pesti-structural/src/lexer.rs
+crates/pesti-structural/src/parser.rs
+crates/orchestrator/src/mcp_server.rs
+crates/pesti-structural/src/evaluator.rs
+crates/crabjar/crabjar-setup/src/main.rs
+crates/orchestrator/src/lm_studio_client/client.rs
+crates/crabjar/crabjar-browser/src/lib.rs
+crates/pesti-structural/src/validate.rs
+crates/orchestrator/src/tools/patch.rs

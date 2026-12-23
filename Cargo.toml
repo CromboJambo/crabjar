@@ -111,7 +111,14 @@ categories = ["science", "network-programming", "asynchronous"]
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
+# pedantic downgraded warn -> allow (2026-12-23 CI-alignment pass): the workspace
+# carries ~350 pedantic warnings across ~20 crates (dominated by
+# cast_possible_truncation, uninlined_format_args, must_use_candidate,
+# match_same_arms, redundant_closure_for_method_calls). An always-red gate trains
+# ignore. Ratchet policy: clean up per-crate (`cargo clippy --fix` for the
+# mechanical lints first), then re-enable pedantic groups here — see
+# scripts/module-sizes-allowlist.txt for the analogous grandfather pattern.
+pedantic = { level = "allow", priority = -1 }
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 missing_docs_in_private_items = "allow"
