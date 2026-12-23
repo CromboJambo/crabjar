@@ -138,22 +138,16 @@ pub fn tokenize(source: &str) -> Vec<GoTok> {
             // Punctuation and operators
             let mut punct = String::new();
             punct.push(ch);
-            // Handle multi-char operators
-            if ch == '=' && chars.peek() == Some(&'=') {
-                punct.push(chars.next().unwrap());
-            } else if ch == '!' && chars.peek() == Some(&'=') {
-                punct.push(chars.next().unwrap());
-            } else if ch == '<' && (chars.peek() == Some(&'=') || chars.peek() == Some(&'<')) {
-                punct.push(chars.next().unwrap());
-            } else if ch == '>' && (chars.peek() == Some(&'=') || chars.peek() == Some(&'>')) {
-                punct.push(chars.next().unwrap());
-            } else if ch == '&' && chars.peek() == Some(&'&') {
-                punct.push(chars.next().unwrap());
-            } else if ch == '|' && chars.peek() == Some(&'|') {
-                punct.push(chars.next().unwrap());
-            } else if ch == '+' && chars.peek() == Some(&'+') {
-                punct.push(chars.next().unwrap());
-            } else if ch == '-' && chars.peek() == Some(&'-') {
+            // Handle multi-char operators: consume the second character when
+            // this operator has a two-character form.
+            let next = chars.peek().copied();
+            let is_two_char_op = match ch {
+                '=' | '!' => next == Some('='),
+                '<' | '>' => next == Some('=') || next == Some(ch),
+                '&' | '|' | '+' | '-' => next == Some(ch),
+                _ => false,
+            };
+            if is_two_char_op {
                 punct.push(chars.next().unwrap());
             }
             tokens.push(GoTok::Punctuation(punct));

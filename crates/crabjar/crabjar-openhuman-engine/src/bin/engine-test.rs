@@ -37,18 +37,18 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     // Build config matching the actual EngineConfig struct
-    let mut config = EngineConfig::default();
-    config.workspace = "/tmp/openhuman-test".to_string();
-    config.provider = ProviderConfig {
-        kind: "openai-compatible".to_string(),
-        endpoint: args.provider_endpoint.clone(),
-        model: args.model.clone(),
-        api_key: Some("test-key".to_string()),
+    let config = EngineConfig {
+        workspace: "/tmp/openhuman-test".to_string(),
+        provider: ProviderConfig {
+            kind: "openai-compatible".to_string(),
+            endpoint: args.provider_endpoint.clone(),
+            model: args.model.clone(),
+            api_key: Some("test-key".to_string()),
+        },
+        enable_guard_bridge: false, // Disable guard for testing
+        cli_path: args.cli_path.clone(),
+        ..Default::default()
     };
-    config.enable_guard_bridge = false; // Disable guard for testing
-    if let Some(path) = &args.cli_path {
-        config.cli_path = Some(path.clone());
-    }
 
     // Create workspace if it doesn't exist
     std::fs::create_dir_all(&config.workspace)?;

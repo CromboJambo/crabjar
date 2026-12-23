@@ -108,7 +108,6 @@ impl OpenHumanWorkItemRunner {
         let mut total_tokens: u64 = 0;
         let mut all_tool_calls = vec![];
         let mut turns_executed: u32 = 0;
-        let mut last_response = String::new();
 
         // Single turn for now (OpenHuman handles its own internal loop)
         match self.engine.run_turn(turn_input).await {
@@ -116,7 +115,6 @@ impl OpenHumanWorkItemRunner {
                 turns_executed += 1;
                 total_tokens += output.tokens_used.unwrap_or(0);
                 all_tool_calls.extend(output.tool_calls);
-                last_response = output.response;
 
                 // Determine status from exit code and response
                 let status = match output.exit_code {
@@ -128,7 +126,7 @@ impl OpenHumanWorkItemRunner {
                 Ok(WorkItemResult {
                     work_item_id,
                     status,
-                    summary: last_response,
+                    summary: output.response,
                     tool_calls: all_tool_calls,
                     total_tokens,
                     total_duration_ms: output.duration_ms,

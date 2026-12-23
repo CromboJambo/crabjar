@@ -33,6 +33,9 @@ pub struct CdpClient {
     sink: tokio::sync::Mutex<WsSink>,
     pending: PendingMap,
     next_id: AtomicU64,
+    // Held (never read) to keep the event channel open for the receiver's
+    // lifetime; dropping it would surface reader-task exit as channel closure.
+    #[allow(dead_code)]
     event_tx: mpsc::UnboundedSender<CdpEvent>,
     session_id: Option<String>,
 }

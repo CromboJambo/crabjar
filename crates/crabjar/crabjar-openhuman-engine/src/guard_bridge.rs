@@ -188,9 +188,7 @@ impl GuardBridge {
 
         // Gate 2: CrabJar guard policy check
         let mut sessions = self.sessions.write().unwrap();
-        let session = sessions
-            .entry(thread_id.to_string())
-            .or_insert_with(GuardSession::new);
+        let session = sessions.entry(thread_id.to_string()).or_default();
 
         // Check hard blocks first
         if self.policy.blocked.contains(&tool_name.to_string()) {

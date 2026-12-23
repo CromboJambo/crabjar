@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Tool implementation: takes JSON arguments and returns a JSON result.
+pub type ToolHandler = Arc<dyn Fn(&[Value]) -> Result<Value, String> + Send + Sync>;
+
 /// A registered tool that can be called from execution scripts.
 pub struct Tool {
     /// Human-readable name of the tool.
@@ -13,7 +16,7 @@ pub struct Tool {
     /// Description of what the tool does.
     pub description: String,
     /// The actual implementation (takes JSON args, returns JSON result).
-    pub handler: Arc<dyn Fn(&[Value]) -> Result<Value, String> + Send + Sync>,
+    pub handler: ToolHandler,
 }
 
 impl Tool {

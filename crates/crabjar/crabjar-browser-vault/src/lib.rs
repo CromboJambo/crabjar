@@ -71,20 +71,16 @@ impl VaultConfig {
             timeout_secs,
         }
     }
+}
 
+impl Default for VaultConfig {
     /// Create a default configuration (uses "bw" from PATH).
-    pub fn default() -> Self {
+    fn default() -> Self {
         Self {
             cli_path: "bw".to_string(),
             server_url: None,
             timeout_secs: DEFAULT_TIMEOUT_SECS,
         }
-    }
-}
-
-impl Default for VaultConfig {
-    fn default() -> Self {
-        Self::default()
     }
 }
 

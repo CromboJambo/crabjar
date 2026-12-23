@@ -145,14 +145,15 @@ impl PythonAdapter {
                 // Punctuation
                 let mut punct = String::new();
                 punct.push(ch);
-                // Handle multi-char operators
-                if ch == '=' && chars.peek() == Some(&'=') {
-                    punct.push(chars.next().unwrap());
-                } else if ch == '!' && chars.peek() == Some(&'=') {
-                    punct.push(chars.next().unwrap());
-                } else if ch == '<' && (chars.peek() == Some(&'=') || chars.peek() == Some(&'<')) {
-                    punct.push(chars.next().unwrap());
-                } else if ch == '>' && (chars.peek() == Some(&'=') || chars.peek() == Some(&'>')) {
+                // Handle multi-char operators: consume the second character when
+                // this operator has a two-character form.
+                let next = chars.peek().copied();
+                let is_two_char_op = match ch {
+                    '=' | '!' => next == Some('='),
+                    '<' | '>' => next == Some('=') || next == Some(ch),
+                    _ => false,
+                };
+                if is_two_char_op {
                     punct.push(chars.next().unwrap());
                 }
                 tokens.push(PyToken::Punctuation(punct));
@@ -406,7 +407,7 @@ mod tests {
 
         let has_fn_decl = tree.spans.iter().any(|s| s.kind == SpanKind::FnDecl);
         assert!(has_fn_decl);
-        assert!(tree.semantic_tags.get("async_pattern").is_some());
+        assert!(tree.semantic_tags.contains_key("async_pattern"));
     }
 
     #[test]

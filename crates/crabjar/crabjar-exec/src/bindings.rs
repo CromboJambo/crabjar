@@ -6,7 +6,7 @@ use crate::ExecutionContext;
 use crate::error::ExecError;
 use rhai::{Engine, EvalAltResult};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -182,7 +182,7 @@ fn search_files_impl(
 }
 
 /// Resolve a potentially relative path against the working directory.
-fn resolve_path(workdir: &PathBuf, path: &str) -> PathBuf {
+fn resolve_path(workdir: &Path, path: &str) -> PathBuf {
     let p = PathBuf::from(path);
     if p.is_absolute() { p } else { workdir.join(p) }
 }
