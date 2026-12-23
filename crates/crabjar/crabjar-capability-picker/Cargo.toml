@@ -1,0 +1,23 @@
+[package]
+name = "crabjar-capability-picker"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "On-demand activation/selection layer for skills and tools — separates catalog (what exists) from activation (what is on per task/session)"
+
+[dependencies]
+crabjar-tool-registry = { path = "../tool_registry" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

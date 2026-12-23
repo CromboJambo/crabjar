@@ -74,7 +74,7 @@ members = [
     # SSH bastion host using russh (transparent proxy, no client app needed)
     "crates/ssh-bastion", "vm/vm-core", "crates/crabjar/crabjar-conductor", "crates/crabjar/crabjar-worker", "crates/crabjar/crabjar-durable-objects",
  "crates/crabjar/crabjar-analyze", "crates/crabjar/crabjar-review", "crates/crabjar/crabjar-mcp-tool-registry",    "crates/crabjar/crabjar-web-search",
-    "crates/crabjar/crabjar-skills",    "crates/crabjar/crabjar-tool-binding",    "crates/crabjar/crabjar-github-client",
+    "crates/crabjar/crabjar-skills",    "crates/crabjar/crabjar-capability-picker",    "crates/crabjar/crabjar-tool-binding",    "crates/crabjar/crabjar-github-client",
     "crates/crabjar/crabjar-clawhub-client",
     "crates/crabjar/crabjar-skill-scanner",
     "crates/crabjar/crabjar-trust-manager",    "crates/crabjar/crabjar-compress",

@@ -1,0 +1,45 @@
+//! # crabjar-capability-picker
+//!
+//! On-demand activation/selection layer for skills and tools. Separates the *catalog*
+//! (what exists — tool registry + SKILL.md files) from *activation* (what is ON for a
+//! given task/session), so agents toggle capabilities on demand instead of
+//! force-loading everything into context.
+//!
+//! This crate sits **above** [`crabjar_tool_registry`] and the skills ecosystem; it
+//! projects them into a unified [`Capability`] model and never mutates either source.
+//! See `specs/ACTIVE/CAPABILITY-PICKER-SPEC.md` for the full design.
+//!
+//! ## Quick start
+//!
+//! ```no_run
+//! use crabjar_capability_picker::{collect_all, ActivationStore, Picker, TaskContext, TriggerMatcher};
+//! # fn demo(conn: &rusqlite::Connection, registry: &crabjar_tool_registry::ToolRegistry, skills_dir: &std::path::Path) -> crabjar_capability_picker::Result<()> {
+//! let caps = collect_all(registry, skills_dir)?;
+//! let store = ActivationStore::new(conn);
+//! store.init()?;
+//! let picker = Picker::new(caps, store, Box::new(TriggerMatcher::default()));
+//!
+//! let ctx = TaskContext {
+//!     description: "reason about the Cargo.toml dependency graph".into(),
+//!     tags: vec![],
+//!     session_id: "session-1".into(),
+//! };
+//! let sel = picker.select(&ctx)?;
+//! picker.apply(&ctx.session_id, &sel)?;
+//! # Ok(())
+//! # }
+//! ```
+
+pub mod activation;
+pub mod capability;
+pub mod error;
+pub mod picker;
+pub mod source;
+pub mod strategy;
+
+pub use activation::{ActivationSource, ActivationStore};
+pub use capability::{Capability, CapabilityKind, Selection, TaskContext};
+pub use error::{PickerError, Result};
+pub use picker::Picker;
+pub use source::{collect_all, collect_skill_capabilities, collect_tool_capabilities};
+pub use strategy::{SelectionStrategy, TriggerMatcher};
