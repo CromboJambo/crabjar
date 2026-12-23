@@ -243,6 +243,30 @@ impl StateStore {
         Ok(())
     }
 
+    /// Last heartbeat timestamp for a worker, if one was recorded (stall detection).
+    pub fn worker_last_heartbeat(
+        &self,
+        worker_id: &str,
+    ) -> Result<Option<DateTime<Utc>>, rusqlite::Error> {
+        let raw: Option<String> = self
+            .db
+            .query_row(
+                "SELECT last_heartbeat FROM workers WHERE id = ?",
+                params![worker_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|s| {
+            if s.is_empty() {
+                None
+            } else {
+                DateTime::parse_from_rfc3339(&s)
+                    .ok()
+                    .map(|t| t.with_timezone(&Utc))
+            }
+        }))
+    }
+
     /// Apply idle decay: if worker hasn't been active in >30 days, drop trust level.
     fn apply_idle_decay(&self, worker_id: &str) -> Result<(), rusqlite::Error> {
         // Get last heartbeat and current trust level

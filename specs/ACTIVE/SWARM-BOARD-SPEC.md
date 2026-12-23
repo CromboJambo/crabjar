@@ -114,13 +114,17 @@ Maps to existing `TaskSpec`/`Task` assignment. coordinator/worker/verifier roles
 
 **Swarm scope ≡ goal scope:** a swarm run is identified by its goal (`swarm_id ≡ goal.id`). The swarm's work plan is `list_tasks_for_goal(swarm_id)`; board messages for the run are `read_board(swarm_id, ..)`. This keeps `board_messages` FK-free against `tasks` while preserving the join path. Sign-off gate: only `BoardRole::Verifier` passes `can_sign_off()` (§4.4).
 
-### 4.3 Stall detection
+### 4.3 Stall detection — ✅ implemented (`swarm_lifecycle.rs`)
 
 Monitor checks `WorkerResources::is_fresh(max_age_secs)` + heartbeat cadence. A member that misses heartbeats or whose snapshot goes stale is flagged. Conductor can then wake or stop (`/swarm stop [@member]`).
 
-### 4.4 swarm_finish lifecycle
+Implementation: `SwarmMonitor::check_stalls(swarm_id, max_age_secs)` checks every worker assigned to the swarm's tasks (members = distinct `task.worker_id` under goal scope). Stall reasons: `NoHeartbeat` / `HeartbeatStale` / `SnapshotStale`. Flagging is a board mutation — the member's latest message is marked `stalled`. The monitor is **self-healing**: re-running after a wake (heartbeat resumed) clears the flag (`mark_active`) and reports the member as `resumed`. Note: `resumed` is a board-state event — members with no board post have nothing to flag or clear.
+
+### 4.4 swarm_finish lifecycle — ✅ implemented (`swarm_lifecycle.rs`)
 
 Ends the run after verifier sign-off. Releases resources via riod (cross-repo: see riod `SWARM-FTW3-E2E-SPEC.md`). The conductor calls `resources.release` on each slot's allocation when the run ends.
+
+Implementation: `swarm_finish(store, swarm_id, Option<&RiodClient>, client_id)`. Without sign-off → clean refusal (`signed_off: false`, no side effects). With sign-off → release phase discovers allocations via `riod.list_allocations()` filtered by **purpose tag convention** `swarm:<run-id>` (`swarm_purpose()`) — riod's ledger is the source of truth for allocations; the conductor tracks no allocation table. Release errors are collected in `FinishReport`, never fatal (fail-open, matching `RiodResourceChecker` philosophy); a missing client skips release but still closes the run. A terminal board message records the close (append-only audit trail).
 
 ## §5 Implementation phases
 
@@ -138,11 +142,11 @@ Ends the run after verifier sign-off. Releases resources via riod (cross-repo: s
 
 Deferred from Phase B: HTTP API surface for board endpoints (library-level only so far); minPostGapS/maxPosts pacing enforcement; blocking `swarm_wait` semantics.
 
-### Phase C: Stall detection + swarm_finish
+### Phase C: Stall detection + swarm_finish — ✅ LANDED (in-process; fleet E2E manual)
 
-1. Implement stall monitor using `WorkerResources::is_fresh()` + heartbeat.
-2. Implement `swarm_finish` lifecycle (verifier sign-off → resource release via riod).
-3. E2E test: full swarm run end-to-end (conductor → riod → board persists).
+1. ~~Implement stall monitor using `WorkerResources::is_fresh()` + heartbeat.~~ Done (`SwarmMonitor::check_stalls`, self-healing flag/clear cycle).
+2. ~~Implement `swarm_finish` lifecycle (verifier sign-off → resource release via riod).~~ Done (purpose-tag convention `swarm:<run-id>`, fail-open release, terminal board record).
+3. ~~E2E test: full swarm run end-to-end~~ In-process E2E done (`e2e_full_swarm_lifecycle`: decompose → assign → board → wakes → mid-run stall → wake recovery → sign-off → finish). Real conductor→riod→board validation on ftw3 remains the manual fleet test (§6.3) — riod-client transport is a concrete unix-socket struct (no mock), so the release path is unit-tested via the pure `allocations_for_swarm` filter only.
 
 ## §6 Testing strategy
 
@@ -190,7 +194,7 @@ This spec reimplements the protocol in Rust inside crabjar-conductor for fleet u
 
 ## Appendix B: Relationship to riod
 
-Board persistence to the riod ledger is a cross-repo concern. The conductor's `swarm_finish` releases slot allocations via riod (`resources.release`). See riod `SWARM-WORKLOAD-SPEC.md` (4-slot server profile) and `SWARM-FTW3-E2E-SPEC.md` (conductor→riod→board integration validation on ftw3).
+Board persistence to the riod ledger is a cross-repo concern. The conductor's `swarm_finish` releases slot allocations via riod (`resources.release`). **Allocation tagging convention:** swarm runs allocate with `purpose = "swarm:<run-id>"` (`swarm_purpose()`), so finish discovers exactly the run's slots via `list_allocations()` — no conductor-side allocation table. See riod `SWARM-WORKLOAD-SPEC.md` (4-slot server profile) and `SWARM-FTW3-E2E-SPEC.md` (conductor→riod→board integration validation on ftw3).
 
 ## Appendix C: Constraints (per crabjar AGENTS.md)
 

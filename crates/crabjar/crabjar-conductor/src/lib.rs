@@ -33,6 +33,7 @@ pub mod gate;
 pub mod promotion;
 pub mod sandbox;
 pub mod state_store;
+pub mod swarm_lifecycle;
 pub mod task_scheduler;
 pub mod task_spec;
 pub mod worker_registry;

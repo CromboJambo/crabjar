@@ -232,6 +232,24 @@ impl StateStore {
         let rows = stmt.query_map(params![swarm_id], |r| r.get::<_, String>(0))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
     }
+
+    /// All messages for a swarm, oldest first (stall monitor scans).
+    pub fn all_messages(&self, swarm_id: &str) -> Result<Vec<BoardMessage>, BoardError> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? ORDER BY timestamp ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map(params![swarm_id], row_to_board_message)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
+    }
+
+    /// Clear a stalled flag (member woken — heartbeat resumed).
+    pub fn mark_active(&self, msg_id: &str) -> Result<(), BoardError> {
+        self.db.execute(
+            "UPDATE board_messages SET status = ? WHERE id = ?",
+            params![BoardMessageStatus::Active.as_str(), msg_id],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
