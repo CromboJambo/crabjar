@@ -7,7 +7,7 @@
 //!
 //! This crate sits **above** [`crabjar_tool_registry`] and the skills ecosystem; it
 //! projects them into a unified [`Capability`] model and never mutates either source.
-//! See `specs/ACTIVE/CAPABILITY-PICKER-SPEC.md` for the full design.
+//! See `specs/IMPLemented/CAPABILITY-PICKER-SPEC.md` for the full design (archived 2026-12-23).
 //!
 //! ## Quick start
 //!
