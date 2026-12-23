@@ -1,14 +1,19 @@
 //! Capability picker CLI subcommand handlers.
 //!
-//! Provides `crabjar capability list|pick|activate|deactivate|active` —
+//! Provides `crabjar capability list|pick|core|activate|deactivate|active` —
 //! on-demand activation of skills/tools over the projected catalog
 //! (SKILL.md frontmatter + tool registry), scoped per session.
+//!
+//! Selection is matcher-first with rules-brain escalation (§10.3 decision (b)):
+//! weak matches route through `default_strategy`'s composite so silence is a
+//! deliberate choice, not a matcher miss. The always-on core (§10.2) persists
+//! in the activation DB and is loaded into every picker construction.
 
 use crabjar_capability_picker::{
-    ActivationStore, Capability, CapabilityKind, Picker, TaskContext, TriggerMatcher, collect_all,
-    collect_skill_capabilities,
+    ActivationStore, Capability, CapabilityKind, Picker, TaskContext, collect_all,
+    collect_skill_capabilities, default_strategy,
 };
-use crabjar_lib::CapabilityCommand;
+use crabjar_lib::{CapabilityCommand, CoreAction};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -35,8 +40,9 @@ fn resolve_skills_dir(override_dir: Option<&str>) -> PathBuf {
 
 /// Wire a Picker over the registry catalog + skills dir + session activation
 /// store, then run `f`. `registry_available` is false when the tool registry
-/// DB does not exist yet (skill capabilities still project).
-fn with_picker<T, F>(threshold: f64, skills_dir: &Path, f: F) -> Result<T, BoxError>
+/// DB does not exist yet (skill capabilities still project). `escalate` routes
+/// weak matches through the in-process rules brain (spec §10.3).
+fn with_picker<T, F>(threshold: f64, skills_dir: &Path, escalate: bool, f: F) -> Result<T, BoxError>
 where
     F: FnOnce(&Picker<'_>, bool) -> Result<T, BoxError>,
 {
@@ -68,8 +74,9 @@ where
     let act_conn = rusqlite::Connection::open(&act_path)?;
     let store = ActivationStore::new(&act_conn);
     store.init()?;
+    let core = store.list_core()?;
 
-    let picker = Picker::new(caps, store, Box::new(TriggerMatcher::new(threshold)));
+    let picker = Picker::new(caps, store, default_strategy(threshold, escalate)).with_core(core);
     f(&picker, registry_available)
 }
 
@@ -153,6 +160,7 @@ fn handle_pick(
         "applied": !dry_run,
         "session": session,
         "active_after": active_after,
+        "core": picker.core_ids(),
         "registry_available": registry_available,
     }))
 }
@@ -192,25 +200,43 @@ fn handle_active(picker: &Picker<'_>, session: &str) -> Result<Value, BoxError> 
     }))
 }
 
+fn handle_core_list(picker: &Picker<'_>) -> Result<Value, BoxError> {
+    let core = picker.core_ids().to_vec();
+    Ok(json!({ "success": true, "core": core, "count": core.len() }))
+}
+
+fn handle_core_add(picker: &Picker<'_>, id: &str) -> Result<Value, BoxError> {
+    let core = picker.add_core(id)?;
+    Ok(json!({ "success": true, "added": id, "core": core }))
+}
+
+fn handle_core_remove(picker: &Picker<'_>, id: &str) -> Result<Value, BoxError> {
+    let core = picker.remove_core(id)?;
+    Ok(json!({ "success": true, "removed": id, "core": core }))
+}
+
 /// Dispatch `crabjar capability <subcommand>`.
 pub fn handle_capability_command(command: CapabilityCommand) -> Result<Value, BoxError> {
     // Setup params vary by variant; extract before moving `command` into the closure.
-    let (threshold, skills_override) = match &command {
-        CapabilityCommand::List { skills_dir, .. } => (DEFAULT_THRESHOLD, skills_dir.clone()),
+    let (threshold, skills_override, escalate) = match &command {
+        CapabilityCommand::List { skills_dir, .. } => (DEFAULT_THRESHOLD, skills_dir.clone(), true),
         CapabilityCommand::Pick {
             threshold,
             skills_dir,
+            no_escalate,
             ..
-        } => (*threshold, skills_dir.clone()),
+        } => (*threshold, skills_dir.clone(), !*no_escalate),
         CapabilityCommand::Activate { .. }
         | CapabilityCommand::Deactivate { .. }
-        | CapabilityCommand::Active { .. } => (DEFAULT_THRESHOLD, None),
+        | CapabilityCommand::Active { .. }
+        | CapabilityCommand::Core { .. } => (DEFAULT_THRESHOLD, None, true),
     };
     let skills_dir = resolve_skills_dir(skills_override.as_deref());
 
     with_picker(
         threshold,
         &skills_dir,
+        escalate,
         move |picker, registry_available| match command {
             CapabilityCommand::List {
                 kind,
@@ -224,6 +250,11 @@ pub fn handle_capability_command(command: CapabilityCommand) -> Result<Value, Bo
                 dry_run,
                 ..
             } => handle_pick(picker, registry_available, &session, &task, dry_run),
+            CapabilityCommand::Core { action } => match action {
+                CoreAction::List => handle_core_list(picker),
+                CoreAction::Add { id } => handle_core_add(picker, &id),
+                CoreAction::Remove { id } => handle_core_remove(picker, &id),
+            },
             CapabilityCommand::Activate { id, session } => {
                 handle_toggle(picker, &session, &id, true)
             }

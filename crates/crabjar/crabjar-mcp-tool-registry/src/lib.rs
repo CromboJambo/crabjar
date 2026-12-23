@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+pub mod capability_requests;
 pub mod capability_tools;
 
 #[derive(Debug)]
@@ -194,6 +195,7 @@ impl ToolRegistryMcpServer {
             params.0.session.as_deref(),
             params.0.threshold,
             params.0.skills_dir.as_deref(),
+            params.0.escalate,
         )
     }
 
@@ -209,6 +211,7 @@ impl ToolRegistryMcpServer {
             params.0.session.as_deref(),
             params.0.threshold,
             params.0.skills_dir.as_deref(),
+            params.0.escalate,
         )
     }
 

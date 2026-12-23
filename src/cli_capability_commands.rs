@@ -20,7 +20,7 @@ pub enum CapabilityCommand {
         #[arg(long)]
         skills_dir: Option<String>,
     },
-    /// Select capabilities for a task and activate them (TriggerMatcher)
+    /// Select capabilities for a task and activate them (matcher-first; weak matches escalate through the in-process rules brain)
     Pick {
         /// Natural-language task description
         #[arg(long)]
@@ -34,9 +34,17 @@ pub enum CapabilityCommand {
         /// Propose only; do not commit activations
         #[arg(long, default_value = "false")]
         dry_run: bool,
+        /// Disable escalation through the in-process rules brain
+        #[arg(long)]
+        no_escalate: bool,
         /// Override skills directory (default: <cwd>/.agents/skills)
         #[arg(long)]
         skills_dir: Option<String>,
+    },
+    /// Manage the always-on core capability set (spec §10.2)
+    Core {
+        #[command(subcommand)]
+        action: CoreAction,
     },
     /// Manually activate a capability for a session
     Activate {
@@ -61,5 +69,26 @@ pub enum CapabilityCommand {
         /// Session id (activation scope)
         #[arg(short, long, default_value = "default")]
         session: String,
+    },
+}
+
+/// `capability core` subcommands — manage the always-on core set.
+///
+/// Core members are active in every session regardless of selection; the
+/// picker rejects their explicit deactivation. Membership persists to the
+/// project's activation DB and takes effect for subsequent invocations.
+#[derive(Debug, Subcommand, Clone)]
+pub enum CoreAction {
+    /// List core capability ids
+    List,
+    /// Add a capability to the core set (validates against the catalog)
+    Add {
+        /// Capability id (e.g. skill:cargo-graph)
+        id: String,
+    },
+    /// Remove a capability from the core set
+    Remove {
+        /// Capability id (e.g. skill:cargo-graph)
+        id: String,
     },
 }

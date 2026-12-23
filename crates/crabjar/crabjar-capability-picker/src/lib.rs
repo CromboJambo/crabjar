@@ -42,7 +42,8 @@ pub mod strategy;
 pub use activation::{ActivationSource, ActivationStore};
 pub use capability::{Capability, CapabilityKind, Selection, TaskContext};
 pub use decision::{
-    CandidateInfo, CompositeStrategy, DecisionClient, DecisionRequest, DecisionResponse, JevBackend,
+    CandidateInfo, CompositeStrategy, DEFAULT_ESCALATION_THRESHOLD, DecisionClient,
+    DecisionRequest, DecisionResponse, JevBackend, default_strategy,
 };
 pub use error::{PickerError, Result};
 pub use picker::Picker;

@@ -5,14 +5,23 @@
 //! Unlike the registry tools in this crate (server-local ephemeral DB), capability
 //! tools operate on the real project ecosystem: `.agents/skills/*/SKILL.md` plus
 //! `tool_registry/tool_registry.db` when present.
+//!
+//! Selection is matcher-first with rules-brain escalation (§10.3 decision (b)):
+//! `search`/`select` route weak matches through `default_strategy`'s composite,
+//! so silence is a deliberate choice, not a matcher miss. Opt out per call with
+//! `escalate: false`. The always-on core (§10.2) persists in the activation DB
+//! and is loaded into every picker construction.
 
 use crabjar_capability_picker::{
-    ActivationStore, Capability, CapabilityKind, Picker, TaskContext, TriggerMatcher, collect_all,
-    collect_skill_capabilities,
+    ActivationStore, Capability, CapabilityKind, Picker, TaskContext, collect_all,
+    collect_skill_capabilities, default_strategy,
 };
-use rmcp::schemars;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
+// Request payloads live in their own module (500-LoC gate); re-exported here
+// so `capability_tools::Capability*Request` paths keep working.
+pub use crate::capability_requests::*;
 
 /// Tool registry DB relative to project root (shared with `crabjar tool` CLI).
 pub const REGISTRY_DB: &str = "tool_registry/tool_registry.db";
@@ -29,60 +38,6 @@ pub const DEFAULT_LIMIT: usize = 200;
 
 type BoxError = Box<dyn std::error::Error>;
 
-// --- Request payloads (rmcp `Parameters<T>`) ---
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct CapabilitySearchRequest {
-    /// Natural-language task description
-    pub task: String,
-    /// Session id (activation scope); defaults to "default"
-    pub session: Option<String>,
-    /// Minimum match score 0.0-1.0; defaults to 0.34
-    pub threshold: Option<f64>,
-    /// Override skills directory (default `<cwd>/.agents/skills`)
-    pub skills_dir: Option<String>,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct CapabilitySelectRequest {
-    /// Natural-language task description
-    pub task: String,
-    /// Session id (activation scope); defaults to "default"
-    pub session: Option<String>,
-    /// Minimum match score 0.0-1.0; defaults to 0.34
-    pub threshold: Option<f64>,
-    /// Override skills directory (default `<cwd>/.agents/skills`)
-    pub skills_dir: Option<String>,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct CapabilityActivateRequest {
-    /// Capability id (e.g. `skill:cargo-graph`)
-    pub id: String,
-    /// Session id; defaults to "default"
-    pub session: Option<String>,
-    /// true = activate, false = deactivate
-    pub active: bool,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct CapabilityListActiveRequest {
-    /// Session id; defaults to "default"
-    pub session: Option<String>,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct CapabilityListRequest {
-    /// Filter by kind: "skill" or "tool"
-    pub kind: Option<String>,
-    /// Maximum capabilities to return (default 200)
-    pub limit: Option<usize>,
-    /// Session id; defaults to "default"
-    pub session: Option<String>,
-    /// Override skills directory (default `<cwd>/.agents/skills`)
-    pub skills_dir: Option<String>,
-}
-
 // --- Internal wiring (root-parameterized for testability) ---
 
 /// Resolve the skills dir: explicit override, or `<root>/.agents/skills`.
@@ -95,11 +50,13 @@ fn resolve_skills_dir(root: &Path, override_dir: Option<&str>) -> PathBuf {
 
 /// Wire a Picker over `root`'s catalog + activations DB and run `f`.
 /// The bool reports registry availability (false when the tool registry DB
-/// does not exist yet — skill capabilities still project).
+/// does not exist yet — skill capabilities still project). `escalate` routes
+/// weak matches through the in-process rules brain (spec §10.3).
 fn with_picker<T, F>(
     root: &Path,
     threshold: f64,
     skills_dir: Option<&str>,
+    escalate: bool,
     f: F,
 ) -> Result<T, BoxError>
 where
@@ -132,8 +89,9 @@ where
     let act_conn = rusqlite::Connection::open(&act_path)?;
     let store = ActivationStore::new(&act_conn);
     store.init()?;
+    let core = store.list_core()?;
 
-    let picker = Picker::new(caps, store, Box::new(TriggerMatcher::new(threshold)));
+    let picker = Picker::new(caps, store, default_strategy(threshold, escalate)).with_core(core);
     f(&picker, registry_available)
 }
 
@@ -159,12 +117,14 @@ fn search_at(
     session: Option<&str>,
     threshold: Option<f64>,
     skills_dir: Option<&str>,
+    escalate: Option<bool>,
 ) -> Result<Value, BoxError> {
     let session = session.unwrap_or(DEFAULT_SESSION);
     with_picker(
         root,
         threshold.unwrap_or(DEFAULT_THRESHOLD),
         skills_dir,
+        escalate.unwrap_or(true),
         |picker, registry_available| {
             let ctx = TaskContext {
                 description: task.to_string(),
@@ -189,12 +149,14 @@ fn select_at(
     session: Option<&str>,
     threshold: Option<f64>,
     skills_dir: Option<&str>,
+    escalate: Option<bool>,
 ) -> Result<Value, BoxError> {
     let session = session.unwrap_or(DEFAULT_SESSION);
     with_picker(
         root,
         threshold.unwrap_or(DEFAULT_THRESHOLD),
         skills_dir,
+        escalate.unwrap_or(true),
         |picker, registry_available| {
             let ctx = TaskContext {
                 description: task.to_string(),
@@ -227,7 +189,7 @@ fn toggle_at(
     active: bool,
 ) -> Result<Value, BoxError> {
     let session = session.unwrap_or(DEFAULT_SESSION);
-    with_picker(root, DEFAULT_THRESHOLD, None, |picker, _| {
+    with_picker(root, DEFAULT_THRESHOLD, None, true, |picker, _| {
         if active {
             picker.activate(session, id)?;
         } else {
@@ -250,7 +212,7 @@ fn toggle_at(
 
 fn list_active_at(root: &Path, session: Option<&str>) -> Result<Value, BoxError> {
     let session = session.unwrap_or(DEFAULT_SESSION);
-    with_picker(root, DEFAULT_THRESHOLD, None, |picker, _| {
+    with_picker(root, DEFAULT_THRESHOLD, None, true, |picker, _| {
         let caps = picker.list_active(session)?;
         let values: Vec<Value> = caps.iter().map(|c| capability_json(c, true)).collect();
         Ok(json!({
@@ -274,6 +236,7 @@ fn list_at(
         root,
         DEFAULT_THRESHOLD,
         skills_dir,
+        true,
         |picker, registry_available| {
             let active_ids: Vec<String> = picker
                 .list_active(session)?
@@ -327,23 +290,27 @@ where
 }
 
 /// Propose which capabilities should be active for a task (commits nothing).
+#[allow(clippy::too_many_arguments)]
 pub fn search(
     task: &str,
     session: Option<&str>,
     threshold: Option<f64>,
     skills_dir: Option<&str>,
+    escalate: Option<bool>,
 ) -> String {
-    respond(move |root| search_at(root, task, session, threshold, skills_dir))
+    respond(move |root| search_at(root, task, session, threshold, skills_dir, escalate))
 }
 
 /// Select capabilities for a task and activate them for the session.
+#[allow(clippy::too_many_arguments)]
 pub fn select(
     task: &str,
     session: Option<&str>,
     threshold: Option<f64>,
     skills_dir: Option<&str>,
+    escalate: Option<bool>,
 ) -> String {
-    respond(move |root| select_at(root, task, session, threshold, skills_dir))
+    respond(move |root| select_at(root, task, session, threshold, skills_dir, escalate))
 }
 
 /// Activate or deactivate a capability for a session.
@@ -399,6 +366,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(v["success"], json!(true));
@@ -419,6 +387,7 @@ mod tests {
             Some("s1"),
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(v["applied"], json!(true));
@@ -427,6 +396,36 @@ mod tests {
         // Other sessions unaffected.
         let other = list_active_at(dir.path(), Some("s2")).unwrap();
         assert_eq!(other["count"], json!(0));
+    }
+
+    #[test]
+    fn weak_match_escalates_through_rules_brain() {
+        let dir = fixture();
+        // The matcher comes up empty on this task; with escalation (default)
+        // the composite marks the rationale, and opt-out keeps the bare result.
+        let on = search_at(
+            dir.path(),
+            "tune the quantum flux capacitor",
+            None,
+            None,
+            None,
+            Some(true),
+        )
+        .unwrap();
+        let rationale = on["selection"]["rationale"].as_str().unwrap();
+        assert!(rationale.starts_with("escalated ("), "got: {rationale}");
+
+        let off = search_at(
+            dir.path(),
+            "tune the quantum flux capacitor",
+            None,
+            None,
+            None,
+            Some(false),
+        )
+        .unwrap();
+        let rationale = off["selection"]["rationale"].as_str().unwrap();
+        assert!(!rationale.starts_with("escalated ("), "got: {rationale}");
     }
 
     #[test]

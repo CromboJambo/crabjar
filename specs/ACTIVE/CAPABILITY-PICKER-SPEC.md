@@ -1,6 +1,6 @@
 # Capability Picker — On-Demand Activation of Skills & Tools
 
-Status: Phase 1 implemented — crate core (061393a) + CLI (5313d3c) + MCP exposure (de3851e). Phase 2 policy layer implemented (commit pending): DecisionClient port + JevBackend + CompositeStrategy escalation + always-on-core mechanism. §10.3 decided (b): in-process rules brain (`InProcessRules`); chat-endpoint adapter deferred as the known heavy-run upgrade (option a). Remaining: core content policy (§10.2) + rule-set curation. Placement question §10.1 resolved: new crate.
+Status: Phase 1 implemented — crate core (061393a) + CLI (5313d3c) + MCP exposure (de3851e). Phase 2 policy layer implemented (3b56b66): DecisionClient port + JevBackend + CompositeStrategy escalation + always-on-core mechanism. Phase 2 follow-ups implemented (commit pending): escalation wired into CLI+MCP through the single-owner helper `default_strategy` (§10.3 decision (b) is now live behavior — weak matches escalate through `InProcessRules`; opt out with `--no-escalate` / `escalate: false`); core policy persisted (`core_capabilities` table + `capability core list|add|remove`); §10.2 seeding criterion measured — zero repo-catalog skills reach ≥10% cross-session universality, so the core stays empty by default (see Q2 decision record). Remaining: rule-set curation (`DomainRule` seeds) + optional data-driven core seeding. Placement question §10.1 resolved: new crate.
 Scope: New `crabjar-capability-picker` crate (workspace member) providing an activation/selection layer over the existing tool registry + skill loader; CLI + MCP exposure. Additive — does not change registry/skills behavior.
 Prerequisites: `crabjar-tool-registry` (catalog, Layer 2 authority), `crabjar-skills` (loader/manifest), `crabjar-tool-binding` (skill→registry bridge) all present and working. JEV decision layer (`crabjar-conductor/src/decision/`) available as an optional selection backend.
 
@@ -38,7 +38,7 @@ The fix is an **activation layer** that separates *catalog* (what exists — alr
 ┌──────────────────────────────────────────────────────────────┐
 │                        Agent / Harness                       │
 │              (Hermes via MCP · crabjar-agent · CLI)          │
-└───────────────┬──────────────────────────────┬───────────────┘
+└───────────────┬──────────────────────────────────┬───────────┘
                 │ capability_select(task)      │ capability_activate(name)
                 ▼                              ▼
 ┌──────────────────────────────────────────────────────────────┐
@@ -157,12 +157,13 @@ impl Picker {
 
 ## §7 Exposure
 
-- **CLI** (`crabjar capability ...`):
-  - `capability list [--kind skill|tool]` — catalog projection
-  - `capability active --session <id>` — what's on
-  - `capability select --task "..." [--tags a,b] --session <id>` — picker proposal
-  - `capability activate|deactivate <id> --session <id>` — explicit toggle
-- **MCP server** (extend `crabjar-mcp-tool-registry` or new `crabjar-capability-mcp`): tools `capability_search`, `capability_select`, `capability_activate`, `capability_list_active`. This lets Hermes/agents query "what should be on for this task?" and toggle — the crabjar equivalent of Hermes' own deferred catalog (tool_search → tool_describe → tool_call).
+- **CLI** (`crabjar capability ...`) — shipped surface:
+  - `capability list [--kind skill|tool] [--session <id>]` — catalog projection with activation state
+  - `capability pick --task "..." [--session <id>] [--threshold f] [--dry-run] [--no-escalate]` — select + commit (matcher-first; weak matches escalate through the in-process rules brain)
+  - `capability core list|add <id>|remove <id>` — manage the always-on core set (§10.2; persists to the activation DB, takes effect for subsequent invocations)
+  - `capability activate|deactivate <id> [--session <id>]` — explicit toggle (core members are immune)
+  - `capability active [--session <id>]` — what's on (includes core)
+- **MCP server** (`crabjar-mcp-tool-registry`, shares the activation DB with the CLI): tools `capability_search`, `capability_select` (both take `escalate: bool?`, default true), `capability_activate`, `capability_list_active`, `capability_list`. This lets Hermes/agents query "what should be on for this task?" and toggle — the crabjar equivalent of Hermes' own deferred catalog (tool_search → tool_describe → tool_call).
 
 ## §8 How This Enables Trimming
 
@@ -185,12 +186,12 @@ Build order, each independently testable:
 3. **CLI subcommand** — `crabjar capability list|active|select|activate|deactivate`.
 4. **Tests** — projection, activation persistence, trigger-matching selection, toggle round-trip.
 
-**Phase 2:** MCP server exposure — **done** (`de3851e`; 5 tools in `crabjar-mcp-tool-registry`, shares the activation DB with the CLI). Policy layer — **done**: `DecisionClient` transport-agnostic port + `JevBackend` strategy (catalog-validates model output) + matcher-first `CompositeStrategy` (escalates below confidence threshold; dead-brain fallback keeps matcher result) + always-on-core mechanism (`Picker::with_core`; core immune to explicit and model-driven deactivation). §10.3 **decided (b)**: in-process deterministic rules brain — `InProcessRules` (`DecisionClient` impl: best-effort top-k overlap ranking + optional `DomainRule` boosts; no network, no new deps), implemented in the picker crate rather than conductor's async `JevEvaluator` (goal-lifecycle-scoped; substrate→app dependency would invert). Option (a) chat-endpoint adapter = known upgrade path for heavy runs, deliberately deferred. Remaining: core content policy (§10.2) + rule-set curation.
+**Phase 2:** MCP server exposure — **done** (`de3851e`; 5 tools in `crabjar-mcp-tool-registry`, shares the activation DB with the CLI). Policy layer — **done**: `DecisionClient` transport-agnostic port + `JevBackend` strategy (catalog-validates model output) + matcher-first `CompositeStrategy` (escalates below confidence threshold; dead-brain fallback keeps matcher result) + always-on-core mechanism (`Picker::with_core`; core immune to explicit and model-driven deactivation). §10.3 **decided (b)**: in-process deterministic rules brain — `InProcessRules` (`DecisionClient` impl: best-effort top-k overlap ranking + optional `DomainRule` boosts; no network, no new deps), implemented in the picker crate rather than conductor's async `JevEvaluator` (goal-lifecycle-scoped; substrate→app dependency would invert). Option (a) chat-endpoint adapter = known upgrade path for heavy runs, deliberately deferred. **Follow-ups shipped (commit pending):** escalation wired into CLI (`pick --no-escalate` opt-out) and MCP (`search`/`select` param `escalate`, default true) through `default_strategy(threshold, escalate)` — a single-owner helper in the picker crate so both surfaces construct identical behavior; core policy persisted (`core_capabilities` table in the activation DB, `capability core list|add|remove`, store/picker passthroughs with catalog validation on add); §10.2 seeding criterion measured from telemetry (see Q2 decision record). Remaining: rule-set curation (`DomainRule` seeds) + optional data-driven core seeding.
 
 ## §10 Open Questions
 
 1. **Placement:** new crate `crabjar-capability-picker` (proposed — clean glass boundary, avoids bloating the already-591-line `tool_registry.rs`, keeps catalog stable while picker evolves) vs extending `tool_registry`?
-2. **Default activation:** opt-in-only (everything off until picker/toggle) vs small always-on core + opt-in rest (proposed)? Which capabilities seed the core?
+2. **Default activation:** opt-in-only (everything off until picker/toggle) vs small always-on core + opt-in rest (proposed)? Which capabilities seed the core? — **MECHANISM SHIPPED + SEEDING DECIDED 2026-12-23:** core persists in the activation DB (`core_capabilities` table), managed via `capability core list|add|remove`, loaded into every picker construction, immune to explicit and model-driven deactivation. Seeding criterion: **cross-session universality ≥10%** of skill-using sessions (state.db telemetry; 216 sessions, ~6.5-month window). Measured: **zero repo-catalog skills meet the bar** — the two that do (shor-grover-quantum-gym 16.7%, crabjar-development 10.2%) are hermes-global, outside this catalog's projection. Decision: core stays **empty by default**; seeding is a data-driven act (`capability core add`) when usage warrants — not a hardcoded library opinion. Re-measure at each skill-ecosystem audit.
 3. **Decision model:** TriggerMatcher default + JEV escalation (proposed) vs JEV-only vs matching-only? Is "dev decision model" specifically asking for JEV as the primary brain? — **DECIDED 2026-12-23 (b):** in-process rules brain for now, implemented as `InProcessRules` in the picker crate (deterministic top-k + `DomainRule` boosts) rather than conductor's `JevEvaluator` (async/endpoint-oriented; substrate→app dependency would invert). Option (a) chat endpoint = known upgrade path for heavy runs — deferred by user direction, not abandoned. Option (c) kev-9b criteria work: not pursued.
 4. **Activation storage:** picker's own SQLite DB vs an added table in the registry DB? (Own DB keeps the catalog untouched; shared DB simplifies queries.)
 5. **Naming:** "capability" collides semantically with conductor's *capability-based access control* (permissions). Keep `capability` (defined here as "toggleable tool/skill surface") or rename to avoid confusion (e.g., `toolset`, `activation-picker`)?

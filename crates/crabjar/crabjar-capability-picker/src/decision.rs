@@ -8,6 +8,7 @@
 
 use crate::capability::{Capability, CapabilityKind, Selection, TaskContext};
 use crate::error::Result;
+use crate::rules::InProcessRules;
 use crate::strategy::{SelectionStrategy, TriggerMatcher};
 use std::sync::Arc;
 
@@ -204,6 +205,27 @@ impl SelectionStrategy for CompositeStrategy {
                 confidence: base.confidence,
             }),
         }
+    }
+}
+
+/// Default escalation threshold: the rules brain fires when matcher confidence
+/// falls below this (or the matcher selected nothing). Mirrors `CompositeStrategy::new`.
+pub const DEFAULT_ESCALATION_THRESHOLD: f64 = 0.5;
+
+/// Build the standard selection strategy: [`TriggerMatcher`], optionally escalating
+/// weak matches through the in-process rules brain ([`JevBackend`] over
+/// [`InProcessRules`]). Single owner of the escalation wiring so CLI and MCP
+/// construct identical behavior (spec §10.3 decision (b)).
+#[must_use]
+pub fn default_strategy(matcher_threshold: f64, escalate: bool) -> Box<dyn SelectionStrategy> {
+    let matcher = TriggerMatcher::new(matcher_threshold);
+    if escalate {
+        Box::new(CompositeStrategy::new(matcher).with_escalation(
+            Arc::new(JevBackend::new(Arc::new(InProcessRules::default()))),
+            DEFAULT_ESCALATION_THRESHOLD,
+        ))
+    } else {
+        Box::new(matcher)
     }
 }
 

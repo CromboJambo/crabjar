@@ -421,7 +421,7 @@ pub mod feedback_integration;
 pub mod learning_loop;
 pub mod skill_instrumentation;
 
-pub use cli_capability_commands::CapabilityCommand;
+pub use cli_capability_commands::{CapabilityCommand, CoreAction};
 pub use cli_commands::*;
 
 pub mod bitwarden;

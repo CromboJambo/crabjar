@@ -51,6 +51,33 @@ impl<'a> Picker<'a> {
         &self.core
     }
 
+    /// Add a capability to the always-on core set (persists to the store).
+    ///
+    /// Validates the id exists in the catalog. The change is visible to pickers
+    /// constructed afterwards; this instance's in-memory view is unchanged until
+    /// rebuild (CLI/MCP construct per invocation, so this is a non-issue there).
+    /// Returns the updated core list from the store.
+    ///
+    /// # Errors
+    /// [`PickerError::CapabilityNotFound`] if `id` is not in the catalog;
+    /// otherwise propagates store failures.
+    pub fn add_core(&self, id: &str) -> Result<Vec<String>> {
+        self.get(id)?;
+        self.store.add_core(id)?;
+        self.store.list_core()
+    }
+
+    /// Remove a capability from the always-on core set (persists to the store).
+    /// Returns the updated core list. No catalog validation — removal is safe
+    /// even for ids no longer projected.
+    ///
+    /// # Errors
+    /// Propagates store failures.
+    pub fn remove_core(&self, id: &str) -> Result<Vec<String>> {
+        self.store.remove_core(id)?;
+        self.store.list_core()
+    }
+
     /// The full catalog (skills + tools), in projection order.
     #[must_use]
     pub fn catalog(&self) -> &[Capability] {
@@ -110,7 +137,8 @@ impl<'a> Picker<'a> {
     /// Explicitly deactivate a capability for `session` (source = manual).
     ///
     /// # Errors
-    /// Propagates store failures; errors if the id is not in the catalog.
+    /// Propagates store failures; errors if the id is not in the catalog or
+    /// is a core member (§10.2: core is immune to explicit deactivation).
     pub fn deactivate(&self, session: &str, cap_id: &str) -> Result<()> {
         self.get(cap_id)?;
         if self.core.iter().any(|c| c == cap_id) {
@@ -262,5 +290,29 @@ mod tests {
         // Core survives the proposal; cooking is gone.
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].id, "skill:cargo-graph");
+    }
+
+    #[test]
+    fn add_core_validates_catalog() {
+        let conn = Connection::open_in_memory().unwrap();
+        let p = build_picker(&conn);
+        assert!(matches!(
+            p.add_core("skill:nope"),
+            Err(PickerError::CapabilityNotFound(_))
+        ));
+        let core = p.add_core("skill:cargo-graph").unwrap();
+        assert_eq!(core, vec!["skill:cargo-graph".to_string()]);
+    }
+
+    #[test]
+    fn core_persists_across_picker_rebuilds() {
+        let conn = Connection::open_in_memory().unwrap();
+        build_picker(&conn).add_core("skill:cooking").unwrap();
+        // Simulate CLI/MCP wiring: a fresh picker loads persisted core from the store.
+        let store = ActivationStore::new(&conn);
+        let p = build_picker(&conn).with_core(store.list_core().unwrap());
+        let active = p.list_active("fresh-session").unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "skill:cooking");
     }
 }
