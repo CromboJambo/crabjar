@@ -106,3 +106,44 @@ Deferred by design (incremental, not blocked):
 - `specs/ADRs/ADR_TEMPLATE.md` — ADR process and conventions for this project
 - 2026-12-24 fleet audit: pesti lockfile absence, toolchain drift evidence (git ls-files across crabjar/riod/pesti; ftw3 podman image list)
 - `dinit-service-files` + `riod-development` skills — the per-machine drift lessons Phase 3 exists to eliminate
+
+---
+
+## Phase 2 Log — Nix Flakes + Crane Hermetic Builds (2026-12-24)
+
+### Shipped
+
+- **Nix on jambo**: single-user install 2.36.1, store bind-mounted `/home/nix` → `/nix` (fstab-persisted; the 1.8T data volume, not root), flakes enabled, `max-jobs = 2`.
+- **crabjar flake**: fenix `fromToolchainFile` serves the exact toolchain from `rust-toolchain.toml` (1.97.1 — one source of truth shared with the rustup dev flow); crane `buildDepsOnly` + `buildPackage` per binary (`crabjar-worker`, `crabjar-conductor`) with `-p` selection; `doCheck = false` for artifact production; devShell with git + zlib `LD_LIBRARY_PATH` hook.
+- **riod flake**: same pattern (identical toolchain hash — same toolchain file).
+- Source = flake `self` (nix's git-tracked copy), not a worktree filter and not `cleanCargoSource` — see pitfall 1.
+
+### Verified
+
+| Artifact | Store path | Smoke test |
+|---|---|---|
+| crabjar-worker 0.14.1 | `/nix/store/ddkm59l73rysb81nvr91r8a0bnwbkf11-crabjar-worker-0.14.1` | `--version` + `--help` run from store; nix-openssl RUNPATH resolves at runtime |
+| crabjar-conductor 0.14.1 | `/nix/store/74w86riswpk65az1xvwg4ng5ij9qkpam-crabjar-conductor-0.14.1` | Startup stamp `version="0.14.1" git_sha="unknown" build_date="<nix ts>"` — `unknown` by design (no `.git` in sandbox; flake.lock is the identity) |
+
+Reproducibility: every input pinned by narHash in `flake.lock`; content-addressed store ⇒ identical lock → identical output paths. Both artifacts built green from a clean lock on 2026-12-24.
+
+### Pitfalls discovered (all fixed or documented)
+
+1. **`cleanCargoSource` drops data files** — crane's cleaner whitelists cargo-relevant files; `include_str!` targets (`crates/guard/src/schema.sql`, pesti-structural `*.peg`) vanished from the sandbox copy while existing on disk (cargo never noticed). Fix: `src = self` — nix's git-tracked copy includes tracked data files and structurally excludes gitignored secrets vaults / state DBs / 125G `target/`. A naive worktree filter would have copied the secrets vault into the store.
+2. **fenix rustc needs libz in devShells** — prebuilt rustc links `libz.so.1` by bare SONAME; build sandboxes resolve it via stdenv, shells don't → explicit `LD_LIBRARY_PATH` export of `pkgs.zlib.out/lib`.
+3. **openssl-sys sandbox gap** — needs `nativeBuildInputs = [pkg-config]` + `buildInputs = [openssl]` in commonArgs (OpenSSL 3.5.9 pulled from cache.nixos.org as binaries). rusqlite `bundled` compiles sqlite from source fine (cc available; no system sqlite needed).
+4. **crane runs tests during builds** — `buildPackage` checks by default; sandbox has no CA store → 4 env-dependent probe tests failed ("No CA certificates were loaded"; 47/51 passed). Fix: `doCheck = false` on artifact builds, kept out of commonArgs so the deps derivation stays cached across flake edits. Future `checks` attribute should add `pkgs.cacert`.
+5. **Workspace selection** — `cargoBuildExtraArgs = "-p <crate>"` required on both `buildDepsOnly` and `buildPackage`.
+6. **Serialize nix builds on jambo** — 62Gi RAM, strata resident ~42GB; ~7Gi available during builds; the OOM killer targets strata (inference) first.
+
+### Open finding: riod cross-repo git dep (deferred — needs a decision)
+
+riod depends on `crabjar-guard = { git = "https://github.com/CromboJambo/crabjar.git", branch = "main" }` (locked at `ce401d7a`). Local cargo resolves it (`cargo check --locked` ✓), GitHub is in sync with local main, and guard exists at that rev — but **crane's `vendor-cargo-deps` symlinks the package into a separate `cargo-git-…` store path whose reference does not survive into the riod-deps build sandbox** → "no matching package named `crabjar-guard` found". Native `cargo vendor` copies real files and works; this is a crane git-dep vendoring defect, not a lockfile problem.
+
+Options (pick before investing):
+
+1. **Custom vendor derivation** in riod's flake (copy instead of symlink / fix reference propagation) — fights crane internals, medium effort.
+2. **`[patch]` via crabjar as a flake input** + postUnpack config — bypasses git vendoring; needs `--locked` compatibility testing; creates two resolution paths (cargo vs nix) = drift risk this ADR exists to kill.
+3. **Architectural (cleanest)**: riod stops depending on an unpublished crate via a moving branch — vendor guard into riod, host it on the self-hosted Gitea cargo registry, or publish. Changes the dep graph → deliberate decision.
+
+Phase 2's core deliverable (hermetic, reproducible crabjar artifacts) is complete; riod's hermetic build waits on this decision.
