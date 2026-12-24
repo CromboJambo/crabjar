@@ -51,7 +51,12 @@ async fn main() -> Result<()> {
 
     tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
-    info!("Starting crabjar-conductor");
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        git_sha = env!("CRABJAR_GIT_SHA"),
+        build_date = env!("CRABJAR_BUILD_DATE"),
+        "Starting crabjar-conductor"
+    );
 
     let args = Args::parse();
 
@@ -64,6 +69,12 @@ async fn main() -> Result<()> {
     };
 
     tracing::info!("Starting crabjar-conductor");
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        git_sha = env!("CRABJAR_GIT_SHA"),
+        build_date = env!("CRABJAR_BUILD_DATE"),
+        "Build stamp"
+    );
     tracing::info!("Listening on {}:{} ", args.addr, args.port);
 
     // Create conductor with SQLite state store

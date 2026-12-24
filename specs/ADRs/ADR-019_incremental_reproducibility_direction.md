@@ -51,6 +51,21 @@ Adopt an **incremental reproducibility roadmap** in three phases, executed in or
 
 Redox/redoxer is an **experiment lane only — never a deployment substrate**. It stays available for Rust-first OS exploration, but no fleet reproducibility work depends on it.
 
+### Phase 1 execution log (2026-12-24)
+
+Completed in-repo same day:
+
+- `rust-toolchain.toml` pinning **1.97.1** in crabjar, riod, pesti
+- pesti Cargo.lock un-ignored + committed (verified consistent with manifests via `cargo metadata --locked`)
+- `build.rs` stamps (git SHA + dirty marker + UTC build date) in crabjar-worker, crabjar-conductor, and riod; supervisor heartbeat health blob now carries `git_sha`/`build_date` (conductor persists it verbatim — no schema change); conductor and riod log the stamp at startup
+- default sandbox image digest-pinned: `alpine:3.20@sha256:d9e853e8…`
+
+Deferred by design (incremental, not blocked):
+
+- **Stamped-binary redeployment**: ftw3 supervisor runs the new worker same-day; conductor (jambo/ftw3) and riod (fleet) pick up stamps at their next natural restart cycle — no control-plane or inference downtime spent on a log line.
+- **Digest refresh cadence**: pinned image needs deliberate bumps after verifying updates (see Ongoing concerns).
+- riod's pre-existing clippy debt (35 warnings, untouched by Phase 1) is separate cleanup, not gated on this ADR.
+
 ## Options Considered
 
 - **Status quo** — rejected: the pesti lockfile gap and toolchain drift are active risks, not theoretical ones. Doing nothing means every deploy is a fresh roll of the dependency dice.

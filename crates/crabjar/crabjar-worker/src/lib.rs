@@ -493,6 +493,8 @@ async fn supervisor_heartbeat_cycle(
         "health": {
             "host": config.name,
             "worker_version": env!("CARGO_PKG_VERSION"),
+            "git_sha": env!("CRABJAR_GIT_SHA"),
+            "build_date": env!("CRABJAR_BUILD_DATE"),
             "models": models_json,
             "model_count": models_json.len(),
             "healthy_models": healthy,
@@ -889,10 +891,16 @@ async fn execute_deployment(
         return;
     }
 
+    // Digest-pinned per ADR-019 Phase 1 — tag drift can't change the sandbox
+    // environment under a pinned task spec. Refresh the digest deliberately
+    // (verify the new image, then bump); see ADR ongoing concerns.
     let image = task
         .image
         .clone()
-        .unwrap_or_else(|| "alpine:3.20".to_string());
+        .unwrap_or_else(|| {
+            "docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"
+                .to_string()
+        });
     let repo_path = sup.repo_root.join(&task.repo);
     let repo_mounted = !task.repo.is_empty()
         && std::fs::read_dir(&repo_path)
