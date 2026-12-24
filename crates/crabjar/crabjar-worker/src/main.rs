@@ -30,6 +30,20 @@ struct Args {
     /// Locally hosted models for supervisor mode: name=url,name=url
     #[arg(long, default_value = "")]
     models: String,
+
+    /// Root containing target repos for supervisor deployments (mounted
+    /// read-only into sandboxes)
+    #[arg(long, default_value = "/home/crombo/projects/active")]
+    repo_root: String,
+
+    /// Per-deployment workspace root for supervisor mode
+    /// (default: $HOME/crabjar-deployments)
+    #[arg(long)]
+    workspace_root: Option<String>,
+
+    /// Max concurrent sandbox deployments in supervisor mode
+    #[arg(long, default_value_t = 2)]
+    max_concurrent: usize,
 }
 
 #[tokio::main]
@@ -55,7 +69,17 @@ async fn main() -> Result<()> {
     }
 
     if args.supervisor {
-        crabjar_worker::run_supervisor(config).await?;
+        let sup_config = crabjar_worker::SupervisorConfig {
+            repo_root: args.repo_root.into(),
+            workspace_root: match args.workspace_root {
+                Some(w) => w.into(),
+                None => std::env::var("HOME")
+                    .map(|h| std::path::Path::new(&h).join("crabjar-deployments"))
+                    .unwrap_or_else(|_| "/tmp/crabjar-deployments".into()),
+            },
+            max_concurrent: args.max_concurrent,
+        };
+        crabjar_worker::run_supervisor(config, sup_config).await?;
     } else {
         crabjar_worker::run(config).await?;
     }

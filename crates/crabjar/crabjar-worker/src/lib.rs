@@ -6,6 +6,7 @@
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -458,6 +459,7 @@ async fn supervisor_heartbeat_cycle(
     client: &reqwest::Client,
     conductor_url: &str,
     config: &WorkerConfig,
+    ready: bool,
 ) -> Result<()> {
     let mut set = tokio::task::JoinSet::new();
     for model in &config.models {
@@ -487,7 +489,7 @@ async fn supervisor_heartbeat_cycle(
 
     let body = serde_json::json!({
         "id": config.name,
-        "ready": true,
+        "ready": ready,
         "health": {
             "host": config.name,
             "worker_version": env!("CARGO_PKG_VERSION"),
@@ -505,12 +507,458 @@ async fn supervisor_heartbeat_cycle(
     Ok(())
 }
 
-/// Supervisor main loop (Phase A of supervisor-worker-vm orchestration):
-/// periodic heartbeats carrying the local model inventory, with the same
+// ---------------------------------------------------------------------------
+// Supervisor deployment machinery (Phase B)
+// ---------------------------------------------------------------------------
+
+/// Execution settings for supervisor mode: where deployments run and how
+/// many at once.
+#[derive(Debug, Clone)]
+pub struct SupervisorConfig {
+    /// Root containing target repositories; repos are mounted read-only into
+    /// sandboxes at `/workspace/<repo>` (same convention as the validated
+    /// scripts/supervisor-agent.sh flow).
+    pub repo_root: PathBuf,
+    /// Per-deployment workspace root. Each deployment gets
+    /// `<workspace_root>/<deployment_id>/{workspace,config,task-spec.json,agent.log}`.
+    pub workspace_root: PathBuf,
+    /// Max concurrent sandbox executions (bash agent's MAX_CONCURRENT).
+    pub max_concurrent: usize,
+}
+
+impl Default for SupervisorConfig {
+    fn default() -> Self {
+        let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+        Self {
+            repo_root: PathBuf::from("/home/crombo/projects/active"),
+            workspace_root: Path::new(&home).join("crabjar-deployments"),
+            max_concurrent: 2,
+        }
+    }
+}
+
+/// Resource limits from a task spec — mirrors the conductor's `TaskResources`
+/// (only the fields that affect sandbox execution).
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeploymentResources {
+    #[serde(default = "default_cpus")]
+    pub cpu: u32,
+    #[serde(default = "default_memory_mb")]
+    pub memory_mb: u32,
+}
+
+// Manual impl so a wholly-absent `resources` key gets the same defaults as
+// a partial one (derived Default would zero them via serde's container default).
+impl Default for DeploymentResources {
+    fn default() -> Self {
+        Self {
+            cpu: default_cpus(),
+            memory_mb: default_memory_mb(),
+        }
+    }
+}
+
+fn default_cpus() -> u32 {
+    2
+}
+fn default_memory_mb() -> u32 {
+    4096
+}
+fn default_timeout_seconds() -> u64 {
+    3600
+}
+
+/// The subset of the conductor's `TaskSpec` a supervisor actually uses.
+/// Everything else (title, context, outcome) passes through to the sandbox
+/// verbatim via task-spec.json.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeploymentTask {
+    pub id: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub resources: DeploymentResources,
+    #[serde(default = "default_timeout_seconds")]
+    pub timeout_seconds: u64,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+/// One pending deployment as returned by `GET /workers/deployments/pending/{id}`.
+/// `task_spec` stays raw so the on-disk copy matches what was submitted.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PendingDeployment {
+    pub id: String,
+    pub task_spec: serde_json::Value,
+}
+
+/// Default in-sandbox script when a task spec carries no `command`: proves
+/// sandbox + spec mount + workspace work and writes a structured outcome.
+/// Image-agnostic (no jq/git assumptions).
+const DEFAULT_VALIDATION_SCRIPT: &str = r#"set -e
+echo "=== crabjar supervisor: default validation ==="
+echo "--- task-spec.json ---"
+cat /task-spec.json
+echo "--- /workspace ---"
+ls -la /workspace || true
+printf '{"status":"completed","message":"default validation passed","validator":"crabjar-worker supervisor"}\n' > /workspace/outcome.json
+echo "=== validation complete ==="
+"#;
+
+/// Check podman availability once at startup. Gates `ready` — the conductor
+/// refuses to route deployments to a not-ready supervisor.
+async fn check_podman() -> bool {
+    tokio::process::Command::new("podman")
+        .arg("--version")
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Poll pending deployments addressed to this supervisor (public endpoint).
+async fn poll_pending_deployments(
+    client: &reqwest::Client,
+    conductor_url: &str,
+    supervisor_id: &str,
+) -> Result<Vec<PendingDeployment>> {
+    let url = format!("{conductor_url}/workers/deployments/pending/{supervisor_id}");
+    let resp: serde_json::Value = client.get(&url).send().await?.json().await?;
+    if resp["status"].as_str() != Some("ok") {
+        return Err(anyhow!("pending-deployment poll rejected: {resp}"));
+    }
+    Ok(serde_json::from_value(resp["pending"].clone())?)
+}
+
+/// Report a deployment status transition (public endpoint; the conductor
+/// side is typed, so malformed bodies are rejected there with 422).
+async fn report_deployment_status(
+    client: &reqwest::Client,
+    conductor_url: &str,
+    deployment_id: &str,
+    status: &str,
+    sandbox_id: Option<&str>,
+    outcome: Option<&serde_json::Value>,
+    error: Option<&str>,
+) -> Result<()> {
+    let body = serde_json::json!({
+        "status": status,
+        "sandbox_id": sandbox_id,
+        "outcome": outcome,
+        "error": error,
+    });
+    let url = format!("{conductor_url}/workers/deployments/{deployment_id}/status");
+    let resp = client.post(&url).json(&body).send().await?;
+    if !resp.status().is_success() {
+        return Err(anyhow!("deployment status report failed: {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Keep the last `max_chars` of a string (error tails for the conductor).
+fn tail_chars(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars {
+        return s.to_string();
+    }
+    s.chars().skip(count - max_chars).collect()
+}
+
+/// True when podman failed because cgroup resource limits cannot be applied
+/// — rootless without a delegated cgroup subtree (common on dinit/non-systemd
+/// hosts). The failure happens at container setup, before the task command
+/// runs, so a retry without limits is side-effect-safe.
+fn cgroup_limits_error(log: &str) -> bool {
+    log.contains("cannot set limits without cgroups")
+}
+
+/// Execute one deployment end-to-end: workspace setup → Podman sandbox
+/// (with timeout) → structured status reporting. Mirrors the flow validated
+/// by scripts/supervisor-agent.sh (Nov 2026), with three upgrades: raw spec
+/// passthrough, parsed outcome.json forwarding, and explicit container kill
+/// on timeout.
+async fn execute_deployment(
+    client: reqwest::Client,
+    conductor_url: String,
+    dep: PendingDeployment,
+    sup: SupervisorConfig,
+) {
+    let deployment_id = dep.id.clone();
+    let short: String = dep.id.chars().take(8).collect();
+    let container_name = format!("cj-deploy-{short}-{}", std::process::id());
+    let workspace_dir = sup.workspace_root.join(&dep.id);
+
+    // Malformed specs are reported failed rather than silently skipped —
+    // otherwise they would be re-polled forever.
+    let task: DeploymentTask = match serde_json::from_value(dep.task_spec.clone()) {
+        Ok(t) => t,
+        Err(e) => {
+            error!(deployment_id = %dep.id, error = %e, "Deployment has invalid task spec");
+            let _ = report_deployment_status(
+                &client,
+                &conductor_url,
+                &dep.id,
+                "failed",
+                None,
+                None,
+                Some(&format!("invalid task spec: {e}")),
+            )
+            .await;
+            return;
+        }
+    };
+
+    // Workspace layout (same as supervisor-agent.sh).
+    let ws = workspace_dir.join("workspace");
+    let cfg_dir = workspace_dir.join("config");
+    let spec_path = workspace_dir.join("task-spec.json");
+    let log_path = workspace_dir.join("agent.log");
+    let dirs = tokio::join!(
+        tokio::fs::create_dir_all(&ws),
+        tokio::fs::create_dir_all(&cfg_dir)
+    );
+    if let Err(e) = dirs.0.and(dirs.1) {
+        error!(deployment_id = %deployment_id, error = %e, "Workspace setup failed");
+        let _ = report_deployment_status(
+            &client,
+            &conductor_url,
+            &deployment_id,
+            "failed",
+            None,
+            None,
+            Some(&format!("workspace setup failed: {e}")),
+        )
+        .await;
+        return;
+    }
+    let spec_json =
+        serde_json::to_string_pretty(&dep.task_spec).unwrap_or_else(|_| "{}".to_string());
+    if let Err(e) = tokio::fs::write(&spec_path, spec_json).await {
+        error!(deployment_id = %deployment_id, error = %e, "Task spec write failed");
+        let _ = report_deployment_status(
+            &client,
+            &conductor_url,
+            &deployment_id,
+            "failed",
+            None,
+            None,
+            Some(&format!("task spec write failed: {e}")),
+        )
+        .await;
+        return;
+    }
+
+    let image = task
+        .image
+        .clone()
+        .unwrap_or_else(|| "alpine:3.20".to_string());
+    let repo_path = sup.repo_root.join(&task.repo);
+    let repo_mounted = !task.repo.is_empty()
+        && std::fs::read_dir(&repo_path)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false);
+
+    // Report running BEFORE starting the sandbox: if this fails, leave the
+    // deployment pending for a retry next cycle instead of executing
+    // untrackable work (and avoid double-pickup while status is in flight).
+    if let Err(e) = report_deployment_status(
+        &client,
+        &conductor_url,
+        &deployment_id,
+        "running",
+        Some(&container_name),
+        None,
+        None,
+    )
+    .await
+    {
+        warn!(
+            deployment_id = %deployment_id,
+            error = %e,
+            "Could not report 'running' — deferring deployment to next cycle"
+        );
+        return;
+    }
+
+    let build = |with_limits: bool| {
+        let mut cmd = tokio::process::Command::new("podman");
+        cmd.arg("run")
+            .arg("--rm")
+            .arg("--name")
+            .arg(&container_name)
+            .arg("--network")
+            .arg("host");
+        if with_limits {
+            cmd.arg("--memory")
+                .arg(format!("{}m", task.resources.memory_mb))
+                .arg("--cpus")
+                .arg(task.resources.cpu.to_string());
+        }
+        cmd.arg("-v")
+            .arg(format!("{}:/workspace", ws.display()))
+            .arg("-v")
+            .arg(format!("{}:/config", cfg_dir.display()))
+            .arg("-v")
+            .arg(format!("{}:/task-spec.json:ro", spec_path.display()))
+            .arg("-e")
+            .arg("CRABJAR_TASK_SPEC=/task-spec.json")
+            .arg("-e")
+            .arg(format!("CRABJAR_DEPLOYMENT_ID={deployment_id}"))
+            .arg("-w")
+            .arg("/workspace");
+        if repo_mounted {
+            cmd.arg("--mount").arg(format!(
+                "type=bind,src={},dst=/workspace/{},ro",
+                repo_path.display(),
+                task.repo
+            ));
+        }
+        cmd.arg(&image);
+        match task.command.as_deref() {
+            Some(command) => {
+                cmd.arg("sh").arg("-c").arg(command);
+            }
+            None => {
+                cmd.arg("sh").arg("-c").arg(DEFAULT_VALIDATION_SCRIPT);
+            }
+        }
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        cmd
+    };
+
+    info!(
+        deployment_id = %deployment_id,
+        container = %container_name,
+        image = %image,
+        repo_mounted = repo_mounted,
+        "Starting sandbox"
+    );
+    let timeout_dur = Duration::from_secs(task.timeout_seconds.max(1));
+    let started = Instant::now();
+    let mut limits_applied = true;
+    let mut run = tokio::time::timeout(timeout_dur, build(true).output()).await;
+
+    // Rootless podman on hosts without a delegated cgroup subtree (dinit /
+    // non-systemd) fails at container setup with "cannot set limits without
+    // cgroups" — before the task command ever runs, so retrying without
+    // resource caps is side-effect-safe. The outcome flags the degradation.
+    if let Ok(Ok(out)) = &run {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() && cgroup_limits_error(&stderr) {
+            warn!(
+                deployment_id = %deployment_id,
+                "cgroup limits unavailable (rootless without delegation) — retrying without resource caps"
+            );
+            limits_applied = false;
+            run = tokio::time::timeout(timeout_dur, build(false).output()).await;
+        }
+    }
+
+    match run {
+        Err(_elapsed) => {
+            // kill_on_drop kills the client; the container may survive it.
+            let _ = tokio::process::Command::new("podman")
+                .args(["kill", &container_name])
+                .status()
+                .await;
+            let _ = tokio::fs::write(
+                &log_path,
+                format!("timed out after {}s\n", task.timeout_seconds),
+            )
+            .await;
+            error!(deployment_id = %deployment_id, "Sandbox timed out");
+            let _ = report_deployment_status(
+                &client,
+                &conductor_url,
+                &deployment_id,
+                "timeout",
+                Some(&container_name),
+                None,
+                Some(&format!("exceeded {}s timeout", task.timeout_seconds)),
+            )
+            .await;
+        }
+        Ok(Ok(out)) => {
+            let mut log = String::from_utf8_lossy(&out.stdout).into_owned();
+            log.push_str(&String::from_utf8_lossy(&out.stderr));
+            let _ = tokio::fs::write(&log_path, &log).await;
+            let elapsed = started.elapsed().as_secs();
+
+            if out.status.success() {
+                // Forward the sandbox's structured outcome when it wrote one.
+                let mut outcome = tokio::fs::read_to_string(ws.join("outcome.json"))
+                    .await
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    .unwrap_or_else(|| {
+                        serde_json::json!({ "exit_code": 0, "duration_secs": elapsed })
+                    });
+                // Flag degradation inside the structured outcome when the
+                // sandbox wrote a JSON object we can extend.
+                if let Some(obj) = outcome.as_object_mut().filter(|_| !limits_applied) {
+                    obj.insert("limits_applied".to_string(), serde_json::json!(false));
+                }
+                info!(deployment_id = %deployment_id, elapsed_secs = elapsed, limits_applied = limits_applied, "Deployment completed");
+                let _ = report_deployment_status(
+                    &client,
+                    &conductor_url,
+                    &deployment_id,
+                    "completed",
+                    Some(&container_name),
+                    Some(&outcome),
+                    None,
+                )
+                .await;
+            } else {
+                let code = out.status.code().unwrap_or(-1);
+                let mut error = format!(
+                    "agent exited with code {code}; log tail: {}",
+                    tail_chars(&log, 400)
+                );
+                if !limits_applied {
+                    error.push_str(" [resource limits not applied: cgroup delegation unavailable]");
+                }
+                error!(deployment_id = %deployment_id, exit_code = code, "Deployment failed");
+                let _ = report_deployment_status(
+                    &client,
+                    &conductor_url,
+                    &deployment_id,
+                    "failed",
+                    Some(&container_name),
+                    None,
+                    Some(&error),
+                )
+                .await;
+            }
+        }
+        Ok(Err(e)) => {
+            // podman binary missing or spawn failure.
+            error!(deployment_id = %deployment_id, error = %e, "Sandbox spawn failed");
+            let _ = report_deployment_status(
+                &client,
+                &conductor_url,
+                &deployment_id,
+                "failed",
+                None,
+                None,
+                Some(&format!("sandbox spawn failed: {e}")),
+            )
+            .await;
+        }
+    }
+}
+
+/// Supervisor main loop (Phase B of supervisor-worker-vm orchestration):
+/// 30s heartbeats carrying the model inventory, pending-deployment polling
+/// with bounded concurrent Podman sandbox execution, and the same
 /// ConductorPool failover/failback mechanics as worker mode. No worker
-/// registration or task polling — execution arrives via deployments later
-/// (SUPERVISOR-DEPLOYMENT-READINESS Phase B).
-pub async fn run_supervisor(config: WorkerConfig) -> Result<()> {
+/// registration — execution arrives exclusively via deployments.
+pub async fn run_supervisor(config: WorkerConfig, sup: SupervisorConfig) -> Result<()> {
     info!(
         name = %config.name,
         conductors = %config.conductor_urls.join(","),
@@ -523,11 +971,18 @@ pub async fn run_supervisor(config: WorkerConfig) -> Result<()> {
         .build()?;
     let mut pool = ConductorPool::new(config.conductor_urls.clone());
 
+    // Podman availability gates readiness: the conductor refuses to route
+    // deployments to a supervisor that reports ready=false.
+    let podman_ok = check_podman().await;
+    if !podman_ok {
+        warn!("podman not available — heartbeating ready=false and skipping deployment polling");
+    }
+
     // Initial heartbeat — try endpoints in priority order so the supervisor
     // can start while its primary conductor is down.
     let mut established = false;
     for (idx, url) in config.conductor_urls.iter().enumerate() {
-        match supervisor_heartbeat_cycle(&client, url, &config).await {
+        match supervisor_heartbeat_cycle(&client, url, &config, podman_ok).await {
             Ok(()) => {
                 pool.activate(idx);
                 established = true;
@@ -546,14 +1001,56 @@ pub async fn run_supervisor(config: WorkerConfig) -> Result<()> {
     info!(
         conductor = pool.active_url(),
         models = config.models.len(),
+        podman = podman_ok,
         "Supervisor heartbeat established"
     );
 
+    let mut executions: tokio::task::JoinSet<String> = tokio::task::JoinSet::new();
+    let mut in_flight: std::collections::HashSet<String> = std::collections::HashSet::new();
     let heartbeat_interval = Duration::from_secs(30);
     loop {
         tokio::time::sleep(heartbeat_interval).await;
+
+        // Reap finished executions to free concurrency slots.
+        while let Some(done) = executions.try_join_next() {
+            match done {
+                Ok(id) => {
+                    in_flight.remove(&id);
+                }
+                Err(e) => warn!(error = %e, "Deployment task panicked"),
+            }
+        }
+
+        // Poll for pending deployments. Best-effort: failover is driven by
+        // the heartbeat below, so poll errors don't count toward the
+        // threshold (a deployment lives in one conductor's DB — polling a
+        // fallback conductor simply yields nothing until failback).
+        if podman_ok && executions.len() < sup.max_concurrent {
+            let conductor = pool.active_url().to_string();
+            match poll_pending_deployments(&client, &conductor, &config.name).await {
+                Ok(pending) => {
+                    let slots = sup.max_concurrent - executions.len();
+                    for dep in pending.into_iter().take(slots) {
+                        // Skip ids already executing here (the conductor may
+                        // not have reflected the 'running' status yet).
+                        if !in_flight.insert(dep.id.clone()) {
+                            continue;
+                        }
+                        info!(deployment_id = %dep.id, "Claimed pending deployment");
+                        let (c, u, s) = (client.clone(), conductor.clone(), sup.clone());
+                        let id = dep.id.clone();
+                        executions.spawn(async move {
+                            execute_deployment(c, u, dep, s).await;
+                            id
+                        });
+                    }
+                }
+                Err(e) => debug!(error = %e, "Pending-deployment poll failed"),
+            }
+        }
+
         let conductor = pool.active_url().to_string();
-        match supervisor_heartbeat_cycle(&client, &conductor, &config).await {
+        match supervisor_heartbeat_cycle(&client, &conductor, &config, podman_ok).await {
             Ok(()) => {
                 pool.note_success();
                 debug!(conductor = %conductor, "Supervisor heartbeat sent");
@@ -567,7 +1064,7 @@ pub async fn run_supervisor(config: WorkerConfig) -> Result<()> {
                 pool.note_network_failure();
                 if let Some(next_idx) = pool.failover_target(FAILOVER_FAILURE_THRESHOLD) {
                     let next = config.conductor_urls[next_idx].clone();
-                    match supervisor_heartbeat_cycle(&client, &next, &config).await {
+                    match supervisor_heartbeat_cycle(&client, &next, &config, podman_ok).await {
                         Ok(()) => {
                             pool.activate(next_idx);
                             warn!(
@@ -599,7 +1096,7 @@ pub async fn run_supervisor(config: WorkerConfig) -> Result<()> {
                 .map(|r| r.status().is_success())
                 .unwrap_or(false);
             if reachable {
-                match supervisor_heartbeat_cycle(&client, &primary, &config).await {
+                match supervisor_heartbeat_cycle(&client, &primary, &config, podman_ok).await {
                     Ok(()) => {
                         pool.activate(0);
                         info!(
@@ -1080,6 +1577,73 @@ mod tests {
             ]
         );
         assert!(parse_models_list("").is_empty());
+    }
+
+    #[test]
+    fn deployment_task_parses_conductor_spec_subset() {
+        let raw: serde_json::Value = serde_json::from_str(
+            r#"{
+                "id": "t1", "title": "x", "repo": "pesti",
+                "context": {"description": "d"},
+                "outcome": {"definition_of_done": "done"},
+                "resources": {"cpu": 4, "memory_mb": 8192, "gpu": false, "network": true},
+                "timeout_seconds": 600,
+                "image": "rust:slim",
+                "command": "cargo test"
+            }"#,
+        )
+        .unwrap();
+        let t: DeploymentTask = serde_json::from_value(raw).unwrap();
+        assert_eq!(t.id, "t1");
+        assert_eq!(t.repo, "pesti");
+        assert_eq!(t.resources.cpu, 4);
+        assert_eq!(t.resources.memory_mb, 8192);
+        assert_eq!(t.timeout_seconds, 600);
+        assert_eq!(t.image.as_deref(), Some("rust:slim"));
+        assert_eq!(t.command.as_deref(), Some("cargo test"));
+    }
+
+    #[test]
+    fn deployment_task_defaults_when_optional_fields_missing() {
+        let t: DeploymentTask =
+            serde_json::from_value(serde_json::json!({"id": "t2"})).unwrap();
+        assert_eq!(t.resources.cpu, 2);
+        assert_eq!(t.resources.memory_mb, 4096);
+        assert_eq!(t.timeout_seconds, 3600);
+        assert!(t.image.is_none());
+        assert!(t.command.is_none());
+        assert!(t.repo.is_empty());
+    }
+
+    #[test]
+    fn pending_deployments_parse_conductor_response_shape() {
+        let resp: serde_json::Value = serde_json::from_str(
+            r#"{"status":"ok","supervisor_id":"ftw3","pending":[
+                {"id":"d1","task_spec":{"id":"t1","repo":"crabjar"},"created_at":"2026-12-24T00:00:00Z"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(resp["status"], serde_json::json!("ok"));
+        let pending: Vec<PendingDeployment> =
+            serde_json::from_value(resp["pending"].clone()).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "d1");
+        assert_eq!(pending[0].task_spec["repo"], serde_json::json!("crabjar"));
+    }
+
+    #[test]
+    fn tail_chars_keeps_last_n() {
+        assert_eq!(tail_chars("hello", 10), "hello");
+        assert_eq!(tail_chars("hello world", 5), "world");
+    }
+
+    #[test]
+    fn cgroup_limits_error_detects_rootless_delegation_failure() {
+        assert!(cgroup_limits_error(
+            "Error: crun: cannot set limits without cgroups: create `/sys/fs/cgroup/abc`: Permission denied"
+        ));
+        assert!(!cgroup_limits_error("Error: container not found"));
+        assert!(!cgroup_limits_error(""));
     }
 
     #[test]
