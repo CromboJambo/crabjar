@@ -9,6 +9,10 @@
 //! projects them into a unified [`Capability`] model and never mutates either source.
 //! See `specs/IMPLemented/CAPABILITY-PICKER-SPEC.md` for the full design (archived 2026-12-23).
 //!
+//! Usage telemetry (the flywheel's capture half) lives in [`usage`] and [`stats`]:
+//! wire a [`usage::UsageSink`] via [`Picker::with_usage`] and every operation
+//! boundary is recorded; see `specs/ACTIVE/SKILL-TELEMETRY-FLYWHEEL-SPEC.md`.
+//!
 //! ## Quick start
 //!
 //! ```no_run
@@ -37,7 +41,9 @@ pub mod error;
 pub mod picker;
 pub mod rules;
 pub mod source;
+pub mod stats;
 pub mod strategy;
+pub mod usage;
 
 pub use activation::{ActivationSource, ActivationStore};
 pub use capability::{Capability, CapabilityKind, Selection, TaskContext};
@@ -49,4 +55,8 @@ pub use error::{PickerError, Result};
 pub use picker::Picker;
 pub use rules::{DomainRule, InProcessRules, load_rules, parse_rules};
 pub use source::{collect_all, collect_skill_capabilities, collect_tool_capabilities};
+pub use stats::{
+    CapabilityUsage, RuleEffectiveness, UsageStats, compute_stats, extract_fired_rules,
+};
 pub use strategy::{SelectionStrategy, TriggerMatcher};
+pub use usage::{EventSource, EventType, SqliteUsageSink, UsageEvent, UsageSink};

@@ -26,6 +26,8 @@ Policy/selection layer sitting **above** `crabjar-tool-registry` (Layer 2 author
 - `src/decision.rs` — DecisionClient port, JevBackend, CompositeStrategy, default_strategy
 - `src/rules.rs` — InProcessRules brain, DomainRule, rule-set config parser
 - `src/picker.rs` — Picker orchestration
+- `src/usage.rs` — UsageSink port, SqliteUsageSink, usage_events schema
+- `src/stats.rs` — compute_stats analysis (counts, rule effectiveness, zero-usage)
 
 ## Dependencies
 

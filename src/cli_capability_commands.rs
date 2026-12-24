@@ -70,6 +70,19 @@ pub enum CapabilityCommand {
         #[arg(short, long, default_value = "default")]
         session: String,
     },
+    /// Analyze captured usage events — per-capability counts, rule
+    /// effectiveness, and zero-usage trim candidates (flywheel measurement)
+    Stats {
+        /// Only include events from the last N days (default: all time)
+        #[arg(long)]
+        since: Option<u32>,
+        /// Restrict to a single session id (default: all sessions)
+        #[arg(short, long)]
+        session: Option<String>,
+        /// Override skills directory (catalog projection for zero-usage report)
+        #[arg(long)]
+        skills_dir: Option<String>,
+    },
 }
 
 /// `capability core` subcommands — manage the always-on core set.

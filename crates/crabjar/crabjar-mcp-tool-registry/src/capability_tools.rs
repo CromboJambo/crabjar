@@ -13,8 +13,8 @@
 //! and is loaded into every picker construction.
 
 use crabjar_capability_picker::{
-    ActivationStore, Capability, CapabilityKind, Picker, TaskContext, collect_all,
-    collect_skill_capabilities, default_strategy, load_rules,
+    ActivationStore, Capability, CapabilityKind, EventSource, Picker, SqliteUsageSink, TaskContext,
+    collect_all, collect_skill_capabilities, default_strategy, load_rules,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -96,8 +96,12 @@ where
     let core = store.list_core()?;
     let rules = load_rules(&root.join(RULES_CONF))?;
 
-    let picker =
-        Picker::new(caps, store, default_strategy(threshold, escalate, &rules)).with_core(core);
+    // Flywheel capture (spec §2): one sink over the shared activation DB,
+    // labelled MCP — select/apply/toggle emit through the same Picker path.
+    let usage_sink = SqliteUsageSink::new(&act_conn)?;
+    let picker = Picker::new(caps, store, default_strategy(threshold, escalate, &rules))
+        .with_core(core)
+        .with_usage(&usage_sink, EventSource::Mcp);
     f(&picker, registry_available)
 }
 

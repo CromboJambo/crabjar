@@ -36,6 +36,10 @@ pub enum PickerError {
     /// Rule-set config or policy file error (line-numbered where applicable).
     #[error("config error: {0}")]
     Config(String),
+
+    /// Usage telemetry serialization or capture failure.
+    #[error("usage telemetry error: {0}")]
+    Usage(String),
 }
 
 /// Convenience result alias for this crate.

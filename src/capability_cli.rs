@@ -11,8 +11,8 @@
 //! config: `capability_picker/rules.conf` (policy as data; missing = empty).
 
 use crabjar_capability_picker::{
-    ActivationStore, Capability, CapabilityKind, Picker, TaskContext, collect_all,
-    collect_skill_capabilities, default_strategy, load_rules,
+    ActivationStore, Capability, CapabilityKind, EventSource, Picker, SqliteUsageSink, TaskContext,
+    collect_all, collect_skill_capabilities, default_strategy, load_rules,
 };
 use crabjar_lib::{CapabilityCommand, CoreAction};
 use serde_json::{Value, json};
@@ -82,8 +82,13 @@ where
     let core = store.list_core()?;
     let rules = load_rules(&root.join(RULES_CONF))?;
 
-    let picker =
-        Picker::new(caps, store, default_strategy(threshold, escalate, &rules)).with_core(core);
+    // Flywheel capture (spec §2): one sink over the shared activation DB,
+    // labelled CLI — select/apply/toggle emit through the same Picker path
+    // the MCP surface uses.
+    let usage_sink = SqliteUsageSink::new(&act_conn)?;
+    let picker = Picker::new(caps, store, default_strategy(threshold, escalate, &rules))
+        .with_core(core)
+        .with_usage(&usage_sink, EventSource::Cli);
     f(&picker, registry_available)
 }
 
@@ -222,6 +227,19 @@ fn handle_core_remove(picker: &Picker<'_>, id: &str) -> Result<Value, BoxError> 
     Ok(json!({ "success": true, "removed": id, "core": core }))
 }
 
+/// `capability stats` — the flywheel's measurement surface (spec §4): per-
+/// capability counts, rule effectiveness, zero-usage trim candidates. Reads
+/// captured events through the picker's store; the catalog doubles as the
+/// known-id set for the zero-usage report.
+fn handle_stats(
+    picker: &Picker<'_>,
+    since_days: Option<u32>,
+    session: Option<&str>,
+) -> Result<Value, BoxError> {
+    let stats = picker.usage_stats(since_days, session)?;
+    Ok(json!({ "success": true, "stats": serde_json::to_value(&stats)? }))
+}
+
 /// Dispatch `crabjar capability <subcommand>`.
 pub fn handle_capability_command(command: CapabilityCommand) -> Result<Value, BoxError> {
     // Setup params vary by variant; extract before moving `command` into the closure.
@@ -237,6 +255,9 @@ pub fn handle_capability_command(command: CapabilityCommand) -> Result<Value, Bo
         | CapabilityCommand::Deactivate { .. }
         | CapabilityCommand::Active { .. }
         | CapabilityCommand::Core { .. } => (DEFAULT_THRESHOLD, None, true),
+        CapabilityCommand::Stats { skills_dir, .. } => {
+            (DEFAULT_THRESHOLD, skills_dir.clone(), true)
+        }
     };
     let skills_dir = resolve_skills_dir(skills_override.as_deref());
 
@@ -269,6 +290,9 @@ pub fn handle_capability_command(command: CapabilityCommand) -> Result<Value, Bo
                 handle_toggle(picker, &session, &id, false)
             }
             CapabilityCommand::Active { session } => handle_active(picker, &session),
+            CapabilityCommand::Stats { since, session, .. } => {
+                handle_stats(picker, since, session.as_deref())
+            }
         },
     )
 }

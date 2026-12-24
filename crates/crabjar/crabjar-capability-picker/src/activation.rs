@@ -60,6 +60,13 @@ impl<'a> ActivationStore<'a> {
         Self { conn }
     }
 
+    /// Read-side access to the backing connection (analysis queries such as
+    /// usage stats). Mutations go through this type's methods.
+    #[must_use]
+    pub fn conn(&self) -> &'a Connection {
+        self.conn
+    }
+
     /// Ensure the activation schema exists.
     pub fn init(&self) -> Result<()> {
         self.conn.execute_batch(ACTIVATION_SCHEMA)?;
