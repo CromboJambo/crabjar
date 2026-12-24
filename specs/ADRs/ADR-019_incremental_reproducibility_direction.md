@@ -124,8 +124,9 @@ Deferred by design (incremental, not blocked):
 |---|---|---|
 | crabjar-worker 0.14.1 | `/nix/store/ddkm59l73rysb81nvr91r8a0bnwbkf11-crabjar-worker-0.14.1` | `--version` + `--help` run from store; nix-openssl RUNPATH resolves at runtime |
 | crabjar-conductor 0.14.1 | `/nix/store/74w86riswpk65az1xvwg4ng5ij9qkpam-crabjar-conductor-0.14.1` | Startup stamp `version="0.14.1" git_sha="unknown" build_date="<nix ts>"` — `unknown` by design (no `.git` in sandbox; flake.lock is the identity) |
+| riod 0.1.1 | `/nix/store/9cprpfqyc5q5vla7icb3fr8pvd9w4bgj-riod-0.1.1` | All three bins present; `riod --version` runs from store (vendored guard snapshot — see below) |
 
-Reproducibility: every input pinned by narHash in `flake.lock`; content-addressed store ⇒ identical lock → identical output paths. Both artifacts built green from a clean lock on 2026-12-24.
+Reproducibility: every input pinned by narHash in `flake.lock`; content-addressed store ⇒ identical lock → identical output paths. All three artifacts built green from a clean lock on 2026-12-24.
 
 ### Pitfalls discovered (all fixed or documented)
 
@@ -136,14 +137,14 @@ Reproducibility: every input pinned by narHash in `flake.lock`; content-addresse
 5. **Workspace selection** — `cargoBuildExtraArgs = "-p <crate>"` required on both `buildDepsOnly` and `buildPackage`.
 6. **Serialize nix builds on jambo** — 62Gi RAM, strata resident ~42GB; ~7Gi available during builds; the OOM killer targets strata (inference) first.
 
-### Open finding: riod cross-repo git dep (deferred — needs a decision)
+### Resolved: riod cross-repo git dep (option 3 — vendored snapshot, 2026-12-24)
 
-riod depends on `crabjar-guard = { git = "https://github.com/CromboJambo/crabjar.git", branch = "main" }` (locked at `ce401d7a`). Local cargo resolves it (`cargo check --locked` ✓), GitHub is in sync with local main, and guard exists at that rev — but **crane's `vendor-cargo-deps` symlinks the package into a separate `cargo-git-…` store path whose reference does not survive into the riod-deps build sandbox** → "no matching package named `crabjar-guard` found". Native `cargo vendor` copies real files and works; this is a crane git-dep vendoring defect, not a lockfile problem.
+riod depended on `crabjar-guard` via `git = "https://github.com/CromboJambo/crabjar.git", branch = "main"` (locked at `ce401d7a`) — a moving-branch dep on an unpublished crate. Local cargo resolved it (`cargo check --locked` ✓), GitHub was in sync, and guard existed at that rev — but **crane's `vendor-cargo-deps` symlinks git-dep packages into a separate `cargo-git-…` store path whose reference dangles inside the build sandbox** → "no matching package named `crabjar-guard` found". Native `cargo vendor` copies real files and works; this was a crane git-dep vendoring defect, not a lockfile problem.
 
-Options (pick before investing):
+**Fix shipped (option 3)**: guard vendored into riod as a dated snapshot path dep — `vendor/crabjar-guard` (source rev `8863a55`, standalone manifest with versions pinned to crabjar's workspace at snapshot time, edition 2024 preserved; provenance + sync rules in `VENDORED.md`; runtime `guard.db` and crabjar-internal `AGENTS.md` excluded from the copy). The snapshot does not cascade: guard has no crabjar-internal deps, and riod's trust surface is small (`PolicyChain`, `TrustResolver::new/resolve`, `RequestedTrust::working`, `TrustResolution.effective.{layer, confidence, allows_auto_execute}`).
 
-1. **Custom vendor derivation** in riod's flake (copy instead of symlink / fix reference propagation) — fights crane internals, medium effort.
-2. **`[patch]` via crabjar as a flake input** + postUnpack config — bypasses git vendoring; needs `--locked` compatibility testing; creates two resolution paths (cargo vs nix) = drift risk this ADR exists to kill.
-3. **Architectural (cleanest)**: riod stops depending on an unpublished crate via a moving branch — vendor guard into riod, host it on the self-hosted Gitea cargo registry, or publish. Changes the dep graph → deliberate decision.
+Verified: cargo 91 + 8 tests green (API-compatible across the rev gap — snapshot at HEAD vs old lock at `ce401d7a`), zero `git+https` entries left in the lock, **nix build green** (`riod-0.1.1`, all three bins smoke-tested from store).
 
-Phase 2's core deliverable (hermetic, reproducible crabjar artifacts) is complete; riod's hermetic build waits on this decision.
+Options rejected: (2) `[patch]` via crabjar flake input — two resolution paths (cargo vs nix) is the drift this ADR exists to kill, plus untested `--locked` interaction. Option 1 (custom vendor derivation fighting crane's symlink behavior) — unnecessary once the dep graph stopped needing git vendoring.
+
+**Future upgrade path**: when the fleet Gitea runs a cargo registry (currently `not-running` per lab.toml), publish guard there and depend on it by version — then delete the vendored copy. Sync discipline until then: re-copy + bump the rev in `VENDORED.md` when riod needs guard API changes; drift is compile-time visible because riod pins its API surface.
