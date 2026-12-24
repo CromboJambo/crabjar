@@ -183,3 +183,15 @@ All dinit machines now carry deployment specs in lab.toml. Live capture → rend
 - **cloudflared drift**: artix-box's CF tunnel (HA external access via ha.crombo.dev) was running + boot-linked but UNDECLARED — an invisible dependency, now captured with profile.
 - **Faithful-capture rule**: `smooth_recovery = false` wherever the live unit carries no directive (renderer defaults to true); lappy/artix profiles keep ttl_secs=604800 despite the dormant-timeout advisory — reproduce first, improve later.
 - Unlinked units documented as boot=false (lappy hermes-gateway/lappy-worker): parity without behavior change. sovnode remains systemd — renderer explicitly out of scope, separate lane.
+
+### Increment 4: systemd lane — sovnode (2026-12-24)
+
+The "separate renderer" is no longer separate in spirit: `labctl render` now dispatches on `init = "systemd"` and renders `.service`/`.timer` files + drop-ins + an `enable.txt` artifact (mirroring `boot.d.txt`). sovnode backfilled from live capture: **29/29 MATCH/OK** across 15 rendered artifacts (directive-level INI multiset compare) plus bidirectional enablement cross-checks against `systemctl is-enabled`.
+
+Design points that carried over from the dinit lane's lessons:
+- **Fidelity over improvement**: optional directives are emitted only when set; `wanted_by = none` reproduces static units' missing `[Install]`; legacy disabled units are captured with `enable = false` rather than deleted.
+- **Drop-ins are first-class**: cadvisor's tailnet bind lives in a `.service.d/` fragment that overrides ExecStart — rendering the main file alone would have silently dropped the 2026-11-15 rebind.
+- **Scope boundaries**: package units (pacman-owned `/usr/lib`) and podman-generated quadlet outputs are declared but not rendered — regeneration artifacts don't belong in a hand-authored manifest.
+- **Bonus finding**: sovnode runs a properly systemd-managed `hermes-gateway.service` (EnvironmentFile + run-as-user) — the reference implementation for fixing jambo's gateway drift (no unit) and lappy's unlinked dinit unit.
+
+Phase 3 backfill is now fleet-complete: every machine with an init system has its deployment specs in lab.toml, render-proven against live state.
