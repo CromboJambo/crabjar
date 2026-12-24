@@ -195,3 +195,17 @@ Design points that carried over from the dinit lane's lessons:
 - **Bonus finding**: sovnode runs a properly systemd-managed `hermes-gateway.service` (EnvironmentFile + run-as-user) — the reference implementation for fixing jambo's gateway drift (no unit) and lappy's unlinked dinit unit.
 
 Phase 3 backfill is now fleet-complete: every machine with an init system has its deployment specs in lab.toml, render-proven against live state.
+
+### Increment 5: `labctl apply` v1 — systemd install path (2026-12-24)
+
+The first command that touches targets. Scope v1: systemd machines only — unit files, drop-ins, timers; riod profiles and dinit installation are not included (the dinit-lane apply from "next increments" item 1 remains future work).
+
+Safety model:
+- **Semantic comparison**: INI multiset of (section, key, value) — header comments and formatting never count as drift. Comments are preserved on update (only the directive lines within changed sections are rewritten).
+- **Enable-only reconciliation**: declared-enabled but not live → enable; live-enabled but declared-disabled → report only (auto-disable could stop something deliberate).
+- **Never restarts**: changed units that are running are reported for manual restart — a deploy command must not silently bounce services.
+- Staging via `/run` + sudo-install pattern, `daemon-reload` after changes, confirmation gate unless `--yes`; `--dry-run` prints the plan without touching the target.
+
+Target resolution: operator ssh alias first (encodes the verified access path — user, port, identity file; sovnode = root@…:8822), manifest-derived `user@ip` as fallback; first reachable candidate wins, failures reported together.
+
+Dogfooded on sovnode: dry-run and real run both correctly no-op (15 artifacts MATCH, exit 0, zero writes) — render's determinism promise now holds through the install path.
