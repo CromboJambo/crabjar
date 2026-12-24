@@ -334,10 +334,9 @@ async fn connect_to_target(
 
     let key = russh::keys::load_secret_key(key_path, None)?;
 
-    let config = russh::client::Config {
-        inactivity_timeout: Some(std::time::Duration::from_secs(3600)),
-        ..Default::default()
-    };
+    // russh 0.67 made Config non-exhaustive: default + field assignment.
+    let mut config = russh::client::Config::default();
+    config.inactivity_timeout = Some(std::time::Duration::from_secs(3600));
     let config = Arc::new(config);
 
     let mut session =
@@ -382,12 +381,10 @@ async fn spawn_bastion(
     key_path: PathBuf,
     target: TargetConfig,
 ) -> anyhow::Result<()> {
-    let config = russh::server::Config {
-        inactivity_timeout: Some(std::time::Duration::from_secs(3600)),
-        auth_rejection_time: std::time::Duration::from_secs(3),
-        keys: vec![load_bastion_key()],
-        ..Default::default()
-    };
+    let mut config = russh::server::Config::default();
+    config.inactivity_timeout = Some(std::time::Duration::from_secs(3600));
+    config.auth_rejection_time = std::time::Duration::from_secs(3);
+    config.keys = vec![load_bastion_key()];
     let config = Arc::new(config);
 
     let bastion_target = target.clone();
