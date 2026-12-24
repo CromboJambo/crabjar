@@ -155,6 +155,43 @@ pub enum DotfileCommand {
     Promote { path: String },
 }
 
+/// Config sync: mirror declarative config from agent homes into ~/.crabjar.
+#[derive(Debug, Subcommand, Clone)]
+pub enum ConfigSyncCommand {
+    /// Read-only drift report: what changed in sources since last sync
+    Status {
+        /// Only inspect one source by name (e.g. hermes, unsloth)
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Copy include-matched, non-secret files into ~/.crabjar/config/<source>/
+    Sync {
+        /// Only sync one source by name
+        #[arg(long)]
+        source: Option<String>,
+        /// Report planned copies without writing anything
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
+    /// Print the effective manifest (defaults merged with user file)
+    Manifest,
+    /// Write the default manifest to ~/.crabjar/config-sync.toml for editing
+    Init {
+        /// Overwrite an existing manifest
+        #[arg(long, default_value_t = false)]
+        force: bool,
+    },
+    /// Aggregate per-machine config-sync state across the fleet (mothership view)
+    Collect {
+        /// Only collect from this machine (default: all machines in topology)
+        #[arg(long)]
+        machine: Option<String>,
+        /// Remote crabjar binary (expanded by the remote shell)
+        #[arg(long, default_value = "crabjar")]
+        remote_bin: String,
+    },
+}
+
 #[derive(Debug, Subcommand, Clone)]
 pub enum WorkspaceCommand {
     /// Show workspace configuration status

@@ -230,6 +230,12 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: CellCommand,
     },
+
+    /// Sync declarative config from agent homes (.hermes/.unsloth) into .crabjar
+    ConfigSync {
+        #[command(subcommand)]
+        command: ConfigSyncCommand,
+    },
 }
 
 #[derive(Debug, Subcommand, Clone)]
@@ -416,6 +422,7 @@ pub mod cli_capability_commands;
 pub mod cli_commands;
 pub mod cli_habitat_commands;
 pub mod cli_tool_commands;
+pub mod config_sync;
 pub mod environment_awareness;
 pub mod feedback_integration;
 pub mod learning_loop;

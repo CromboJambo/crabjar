@@ -308,6 +308,9 @@ async fn main() {
             commands::approval::handle_approval_command(command)
         }
         Some(CliCommand::Cell { command }) => handle_cell_command(command),
+        Some(CliCommand::ConfigSync { command }) => commands::config_sync::handle(command)
+            .await
+            .unwrap_or_else(|err| error_response(&err, true)),
         None => {
             print_json(&error_response("missing command", true));
             std::process::exit(1);

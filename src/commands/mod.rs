@@ -1,6 +1,7 @@
 pub mod approval;
 pub mod attempts;
 pub mod checkpoint;
+pub mod config_sync;
 pub mod decide_backend;
 pub mod decide_cache;
 pub mod decide_criteria;
