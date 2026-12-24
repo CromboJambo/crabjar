@@ -1,0 +1,93 @@
+---
+id: ADR-019
+title: Incremental Reproducibility Direction (hermetic builds, not an overhaul)
+status: Accepted
+date: 2026-12-24
+see_also: [[ADR-002]]
+---
+
+# ADR-019: Incremental Reproducibility Direction (hermetic builds, not an overhaul)
+
+## Status
+
+**Accepted** — the direction is pinned; execution is incremental. Each phase ships only when it delivers standalone value. No phase is a prerequisite for starting work on the fleet; no phase authorizes a big-bang migration.
+
+## Context
+
+The fleet builds and deploys Rust artifacts (crabjar, riod, pesti) via `scp` + hand-written dinit units. A 2026-12-24 audit found these reproducibility gaps:
+
+1. **pesti has no tracked Cargo.lock** — every build resolves dependencies fresh; the most performance-critical repo has zero dependency pinning (crabjar and riod do track theirs).
+2. **No `rust-toolchain.toml` anywhere** — nightly/stable drift is live risk (a rust-nightly toolchain management skill exists precisely because of this).
+3. **Binaries deploy without version metadata** — the conductor cannot tell which build runs where on ftw3/jambo; rollback relies on manual DB/binary backups.
+4. **Floating image tags** — supervisor sandboxes pull `rust:slim` by tag; the sandbox environment changes silently under pinned task specs.
+5. **Per-machine config drift** — dinit units, riod service profiles, and policy files are hand-maintained across machines; operational lessons accumulate in skills because the manifest doesn't render them.
+
+Two candidate directions were on the table: **Nix + flakes**, and **Redox OS container images** (redoxer — pulled on ftw3 2026-10-31, never run: zero containers, zero units).
+
+## Decision
+
+Adopt an **incremental reproducibility roadmap** in three phases, executed in order as capacity allows:
+
+### Phase 1 — Hygiene (hours of work, no new tooling)
+
+- `rust-toolchain.toml` in crabjar, riod, pesti
+- Track Cargo.lock for pesti
+- Pin supervisor sandbox images by digest instead of tag
+- Version-stamp binaries (git SHA + build date via `build.rs`), report in supervisor heartbeat
+
+### Phase 2 — Hermetic builds (Nix flakes + crane)
+
+- Per-repo (or one fleet) flake providing `nix develop` shells
+- `crane` builds pinned to Cargo.lock; nixpkgs input pinned by hash in the flake
+- aarch64 cross-builds for sovnode through the same pipeline
+- Runs user-mode alongside Artix — the goal is reproducible **artifacts**, not a reproducible OS
+
+### Phase 3 — Declarative config
+
+- labctl renders dinit units + riod service profiles/policies from `lab.toml`
+- `labctl apply <machine>` replaces hand-editing `/etc/dinit.d` and `/etc/riod`
+
+### Redox stance (explicit anti-goal)
+
+Redox/redoxer is an **experiment lane only — never a deployment substrate**. It stays available for Rust-first OS exploration, but no fleet reproducibility work depends on it.
+
+## Options Considered
+
+- **Status quo** — rejected: the pesti lockfile gap and toolchain drift are active risks, not theoretical ones. Doing nothing means every deploy is a fresh roll of the dependency dice.
+- **Nix everywhere (system-level / NixOS migration)** — rejected: the fleet is Arch/Artix with dinit; artifact reproducibility does not require OS reproducibility. Migration cost is enormous and buys nothing Phase 1–2 don't cover. User-mode Nix on Artix is a feature here, not a compromise.
+- **Redox images for containers ("max Rust env, crates as first-class package manager")** — rejected as substrate:
+  - redoxer runs Redox *userspace applications* (built against `redox_syscall`/`redox_libc`), not arbitrary cargo projects; crabjar/riod/pesti would need porting, and the ports still wouldn't run on the Linux fleet.
+  - Redox's package manager is **pkgtools** (source ports from Redox's own repo) — crates.io is not first-class there; this option inverts the stated goal.
+  - The stack has hard Linux kernel dependencies: riod writes cgroup v2 files directly, pesti targets CUDA/Vulkan, supervisors need podman/namespaces/dinit/Tailscale. None exist in Redox userspace.
+  - The dormant redoxer image on ftw3 (pulled Oct 31, never used) predates and corroborates this assessment.
+- **Bazel/rules_rust** — deferred: graph-level hermeticity is powerful but heavyweight for a three-repo fleet; revisit only if crane proves insufficient.
+- **"Crates as first-class package manager" without Nix** — partially satisfied by Phase 1 alone (lockfiles + toolchain pins + digest-pinned images). Crane in Phase 2 makes the Cargo.lock graph the actual unit of reproducibility, which is what the phrase really wants.
+
+## Consequences
+
+### Positive consequences
+
+- Every phase ships standalone value; nothing waits for a finished pipeline.
+- Phase 1 closes the active risks (unpinned deps, drifting toolchains, unversioned deploys) within days.
+- Crane + flakes give reproducible cross-builds (sovnode aarch64) without touching the host OS.
+- labctl-rendered config turns the drift lessons in operational skills into manifest truth.
+- The Redox question is settled and parked — no recurring re-litigation, experiment lane preserved.
+
+### Negative consequences (trade-offs)
+
+- Two build systems coexist during Phase 2 (cargo for dev iteration, crane/flake for reproducible artifacts). Accepted: dev velocity stays on cargo; hermeticity lives in the flake.
+- Nix adds a tool to learn and maintain (flake inputs need periodic updates). Accepted: pinned-by-hash means drift is visible, not silent.
+- Version stamping requires a `build.rs` per repo and heartbeat schema additions. Minor.
+
+### Ongoing concerns
+
+- Revisit if the fleet grows past ~5 repos or if Phase 2 cross-builds hit nixpkgs friction on Artix.
+- Digest-pinned images need a refresh cadence (security patches) — assign to Phase 1 follow-up, not forever-frozen tags.
+- If Redox ever ships a real Linux-container story (it doesn't today), re-evaluate the experiment lane only — the substrate rejection stands on kernel-API grounds, not fashion.
+
+## References
+
+- Nygard, M. (2011). *Documenting Architecture Decisions*. https://www.infoq.com/articles/Architecture-Decision-Lang
+- `specs/ADRs/ADR_TEMPLATE.md` — ADR process and conventions for this project
+- 2026-12-24 fleet audit: pesti lockfile absence, toolchain drift evidence (git ls-files across crabjar/riod/pesti; ftw3 podman image list)
+- `dinit-service-files` + `riod-development` skills — the per-machine drift lessons Phase 3 exists to eliminate
