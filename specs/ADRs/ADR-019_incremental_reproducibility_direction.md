@@ -216,4 +216,10 @@ apply now dispatches on `init`. The dinit lane installs units to `/etc/dinit.d`,
 
 `labctl drift <machine>` is the new read-only command (no sudo needed): classifies every declared artifact plus enablement/boot state against live, prints per-artifact status, exits 1 when drift is found — consumable by rolecall/triage as a health check. This productizes the ad-hoc capture scripts that proved increments 1–4.
 
-Fleet verification: `drift` clean on all five machines (ftw3 7 artifacts, jambo 8, artix-box 10, lappy 6, sovnode 15) — the Rust semantic comparison reproduces the Python drift proofs fleet-wide. 23 unit tests; development caught two real bugs the tests earned their keep on: dinit separator precedence (first `=`/`:` in the line wins, so values may contain the other) and TOML table membership (keys after a `[table]` header belong to that table — reordering across headers changes meaning).
+Fleet verification: `drift` clean on all five machines (ftw3 7 artifacts, jambo 7, artix-box 9, lappy 5, sovnode 15) — the Rust semantic comparison reproduces the Python drift proofs fleet-wide. 23 unit tests; development caught two real bugs the tests earned their keep on: dinit separator precedence (first `=`/`:` in the line wins, so values may contain the other) and TOML table membership (keys after a `[table]` header belong to that table — reordering across headers changes meaning).
+
+### Increment 7: `labctl drift-fleet` (2026-12-24)
+
+Fleet sweep: every machine with deployment specs checked in parallel (`thread::scope`; each worker reloads the manifest itself — trivial cost, no shared-borrow gymnastics), results aggregated in manifest order. Exit codes are scriptable: 0 = all clean, 1 = drift found, 2 = unreachable machines only (liveness stays rolecall/triage's job). The check core (`check_machine` → `DriftReport`) is shared by single-machine `drift` and the sweep; `classify_all` no longer prints.
+
+Verified: real sweep 5/5 clean in ~5s wall / 1s user (parallelism confirmed); detection path proven with a doctored manifest copy — ftw3's strata-ftw3 command altered in the copy → exactly that artifact flagged, exit 1, live state untouched. Cron-able as `labctl drift-fleet || alert`.
