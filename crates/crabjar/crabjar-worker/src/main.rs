@@ -9,7 +9,8 @@ use tracing_subscriber::EnvFilter;
 #[derive(Parser)]
 #[command(name = "crabjar-worker", version, about = "Crabjar fleet worker agent")]
 struct Args {
-    /// Conductor service URL
+    /// Conductor URL(s), comma-separated in priority order for failover
+    /// (e.g. http://jambo:8091,http://ftw3:8091)
     #[arg(long, default_value = "http://localhost:8091")]
     conductor: String,
 
@@ -31,7 +32,7 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt().init();
 
     let mut config = crabjar_worker::WorkerConfig {
-        conductor_url: args.conductor,
+        conductor_urls: crabjar_worker::parse_conductor_list(&args.conductor),
         ..Default::default()
     };
     if let Some(name) = args.name {

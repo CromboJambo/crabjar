@@ -29,6 +29,60 @@ mod tests {
     }
 
     #[test]
+    fn migration_upgrades_stale_workers_schema() {
+        // A DB created before the trust/auth columns existed (like ftw3's
+        // conductor-state.db was on 2026-12-24) must be upgraded on open —
+        // otherwise register_worker fails with "no column named auth_token".
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("stale.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE workers (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    ssh_key TEXT,
+                    capabilities TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'online'
+                );",
+            )
+            .unwrap();
+        }
+
+        let store = StateStore::open(&path).unwrap();
+        // The migrated schema must accept a registration — the exact call that
+        // failed against the stale ftw3 DB during failover testing. (No env
+        // secret needed: auth.rs falls back to the default when unset.)
+        let (worker, token) = store
+            .register_worker("stale-migrated".to_string(), vec![], None)
+            .unwrap();
+        assert!(!token.is_empty());
+        assert_eq!(worker.name, "stale-migrated");
+
+        // And every expected column is present after migration.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let mut stmt = conn.prepare("PRAGMA table_info(workers)").unwrap();
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        for expected in [
+            "trust_level",
+            "successful_tasks",
+            "failed_tasks",
+            "auth_token",
+            "token_expires_at",
+            "resources_json",
+        ] {
+            assert!(
+                cols.iter().any(|c| c == expected),
+                "missing column {expected} after migration"
+            );
+        }
+    }
+
+    #[test]
     fn trust_upgrade_threshold() {
         let (store, _dir) = test_store();
         unsafe { std::env::set_var("CRABJAR_AUTH_SECRET", "test-secret") };

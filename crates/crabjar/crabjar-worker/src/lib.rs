@@ -14,7 +14,10 @@ use tracing::{debug, error, info, warn};
 
 /// Worker configuration.
 pub struct WorkerConfig {
-    pub conductor_url: String,
+    /// Conductor endpoints in priority order. The worker registers with the
+    /// first reachable one and fails over to the next on sustained network
+    /// failures (see `ConductorPool`).
+    pub conductor_urls: Vec<String>,
     pub name: String,
     pub capabilities: Vec<String>,
 }
@@ -31,11 +34,21 @@ impl Default for WorkerConfig {
         }
 
         Self {
-            conductor_url: "http://localhost:8091".to_string(),
+            conductor_urls: vec!["http://localhost:8091".to_string()],
             name: hostname,
             capabilities: caps,
         }
     }
+}
+
+/// Parse a comma-separated conductor URL list (priority order), trimming
+/// whitespace and dropping empties.
+pub fn parse_conductor_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,19 +96,179 @@ impl WorkerState {
     }
 }
 
+/// Prioritized conductor endpoints with active-passive failover.
+///
+/// The pool only advances after the caller has successfully re-registered on
+/// the next endpoint (`activate`), so the active URL and the auth token never
+/// diverge. Pure state machine — unit-testable without a network.
+pub struct ConductorPool {
+    urls: Vec<String>,
+    active: usize,
+    consecutive_net_failures: u32,
+    polls_since_switch: u32,
+}
+
+impl ConductorPool {
+    pub fn new(urls: Vec<String>) -> Self {
+        debug_assert!(!urls.is_empty(), "conductor URL list must not be empty");
+        Self {
+            urls,
+            active: 0,
+            consecutive_net_failures: 0,
+            polls_since_switch: 0,
+        }
+    }
+
+    pub fn active_url(&self) -> &str {
+        &self.urls[self.active]
+    }
+
+    pub fn primary_url(&self) -> &str {
+        &self.urls[0]
+    }
+
+    pub fn is_fallback(&self) -> bool {
+        self.active != 0
+    }
+
+    /// Record a network-level conductor failure (unreachable/timeout).
+    pub fn note_network_failure(&mut self) {
+        self.consecutive_net_failures += 1;
+    }
+
+    /// Index of the next endpoint when the failure threshold is met and a
+    /// further endpoint exists; `None` means stay put (below threshold or
+    /// the list is exhausted).
+    pub fn failover_target(&self, threshold: u32) -> Option<usize> {
+        if self.consecutive_net_failures >= threshold && self.active + 1 < self.urls.len() {
+            Some(self.active + 1)
+        } else {
+            None
+        }
+    }
+
+    /// Switch to endpoint `idx` and reset counters. Call only after a
+    /// successful registration against that endpoint.
+    pub fn activate(&mut self, idx: usize) {
+        self.active = idx.min(self.urls.len() - 1);
+        self.consecutive_net_failures = 0;
+        self.polls_since_switch = 0;
+    }
+
+    /// Record a successful conductor interaction (resets the failure streak).
+    pub fn note_success(&mut self) {
+        self.consecutive_net_failures = 0;
+    }
+
+    /// Count one poll cycle. While running on a fallback endpoint, returns
+    /// true every `probe_interval` polls so the caller can probe whether the
+    /// primary recovered (failback). The counter resets when a probe fires.
+    pub fn note_poll(&mut self, probe_interval: u32) -> bool {
+        self.polls_since_switch += 1;
+        if self.is_fallback() && self.polls_since_switch >= probe_interval.max(1) {
+            self.polls_since_switch = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Consecutive network-level poll failures before failing over to the next
+/// conductor endpoint. Two keeps a single flaky request from bouncing the
+/// worker while still failing over within ~2 poll cycles.
+const FAILOVER_FAILURE_THRESHOLD: u32 = 2;
+/// Poll cycles between primary-recovery probes while running on a fallback.
+const FAILOVER_PROBE_POLLS: u32 = 6;
+
+/// True for connection-level failures (conductor unreachable / DNS / timeout),
+/// as opposed to HTTP-level errors where the conductor is alive but answering
+/// with an error status — only the former should drive failover.
+fn is_network_err(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>()
+        .is_some_and(|re| re.is_connect() || re.is_timeout())
+}
+
+/// Probe the primary conductor's public /fleet/status; when reachable,
+/// re-register there and switch back. Registration happens BEFORE the pool
+/// switch so the active endpoint and auth token never diverge.
+async fn try_failback(
+    client: &reqwest::Client,
+    config: &WorkerConfig,
+    pool: &mut ConductorPool,
+    state: &Arc<Mutex<WorkerState>>,
+    worker_id: &mut String,
+) {
+    let primary = pool.primary_url().to_string();
+    let probe = format!("{primary}/fleet/status");
+    let reachable = client
+        .get(&probe)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    if !reachable {
+        debug!(primary = %primary, "Primary conductor still unreachable — staying on fallback");
+        return;
+    }
+    match register(client, config, &primary).await {
+        Ok((new_id, tok)) => {
+            pool.activate(0);
+            *worker_id = new_id;
+            let mut s = state.lock().await;
+            s.auth_token = Some(tok);
+            s.token_issued_at = Some(Instant::now());
+            drop(s);
+            info!(conductor = %primary, "Primary conductor recovered — FAILED BACK");
+        }
+        Err(e) => warn!(
+            conductor = %primary,
+            error = %e,
+            "Failback registration failed — staying on fallback"
+        ),
+    }
+}
+
 /// Main worker loop.
 pub async fn run(config: WorkerConfig) -> Result<()> {
-    info!(name = %config.name, conductor = %config.conductor_url, "Starting crabjar-worker");
+    info!(
+        name = %config.name,
+        conductors = %config.conductor_urls.join(","),
+        "Starting crabjar-worker"
+    );
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
 
     let state = Arc::new(Mutex::new(WorkerState::new(config.name.clone())));
+    let mut pool = ConductorPool::new(config.conductor_urls.clone());
 
-    // Register with conductor
-    let (worker_id, auth_token) = register(&client, &config).await?;
-    info!(worker_id = %worker_id, "Registered with conductor");
+    // Register with conductor — try each endpoint in priority order so the
+    // worker can start even while its primary conductor is down.
+    let mut registered = None;
+    for (idx, url) in config.conductor_urls.iter().enumerate() {
+        match register(&client, &config, url).await {
+            Ok(rt) => {
+                registered = Some((idx, rt));
+                break;
+            }
+            Err(e) => warn!(
+                conductor = %url,
+                error = %e,
+                "Registration failed — trying next conductor"
+            ),
+        }
+    }
+    let (active_idx, (worker_id, auth_token)) = registered
+        .ok_or_else(|| anyhow!("No conductor reachable for registration"))?;
+    pool.activate(active_idx);
+    info!(
+        worker_id = %worker_id,
+        conductor = pool.active_url(),
+        "Registered with conductor"
+    );
 
     {
         let mut s = state.lock().await;
@@ -109,13 +282,16 @@ pub async fn run(config: WorkerConfig) -> Result<()> {
     let mut worker_id = worker_id;
 
     loop {
+        // Clone per cycle: pool is mutated in the error paths below.
+        let conductor = pool.active_url().to_string();
+
         // Proactive token refresh: conductor JWTs expire (~1h default TTL) and
         // BOTH /tasks/for-worker (poll) and /tasks/{id}/result (report) are
         // JWT-protected — a stale token silently bricks the worker while its
         // public heartbeats keep it looking online. Re-login via the public
         // /workers/login endpoint before expiry.
         if token_needs_refresh(&state).await {
-            match relogin(&client, &config.conductor_url, &config.name).await {
+            match relogin(&client, &conductor, &config.name).await {
                 Ok((new_worker_id, new_token)) => {
                     if new_worker_id != worker_id {
                         warn!(
@@ -139,18 +315,19 @@ pub async fn run(config: WorkerConfig) -> Result<()> {
 
         // Send periodic heartbeat
         if last_heartbeat.elapsed() >= heartbeat_interval {
-            send_heartbeat(&client, &config.conductor_url, &worker_id, &state).await;
+            send_heartbeat(&client, &conductor, &worker_id, &state).await;
             last_heartbeat = Instant::now();
         }
 
-        match poll_for_tasks(&client, &config.conductor_url, &worker_id, &state).await {
+        match poll_for_tasks(&client, &conductor, &worker_id, &state).await {
             Ok(Some(task)) => {
+                pool.note_success();
                 info!(task_id = %task.id, goal_id = %task.goal_id, "Received task");
                 let result = execute_task(&task.command).await;
 
                 match report_result(
                     &client,
-                    &config.conductor_url,
+                    &conductor,
                     &task.id,
                     "completed",
                     result.output.as_deref(),
@@ -165,19 +342,60 @@ pub async fn run(config: WorkerConfig) -> Result<()> {
                 }
             }
             Ok(None) => {
+                pool.note_success();
                 // No tasks available, wait before polling again
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
             Err(e) => {
-                warn!(error = %e, "Error polling for tasks");
+                if is_network_err(&e) {
+                    // Conductor unreachable: count toward failover. The pool
+                    // only switches after a successful re-registration on the
+                    // next endpoint, so state and token never diverge; while
+                    // registration keeps failing we simply retry each cycle.
+                    pool.note_network_failure();
+                    if let Some(next_idx) = pool.failover_target(FAILOVER_FAILURE_THRESHOLD) {
+                        let next = config.conductor_urls[next_idx].clone();
+                        match register(&client, &config, &next).await {
+                            Ok((new_id, tok)) => {
+                                pool.activate(next_idx);
+                                worker_id = new_id;
+                                let mut s = state.lock().await;
+                                s.auth_token = Some(tok);
+                                s.token_issued_at = Some(Instant::now());
+                                drop(s);
+                                warn!(
+                                    conductor = %next,
+                                    "CONDUCTOR FAILOVER — re-registered on fallback endpoint"
+                                );
+                            }
+                            Err(re) => error!(
+                                conductor = %next,
+                                error = %re,
+                                "Failover registration failed — retrying next cycle"
+                            ),
+                        }
+                    }
+                } else {
+                    warn!(error = %e, "Error polling for tasks");
+                }
                 tokio::time::sleep(Duration::from_secs(10)).await;
             }
+        }
+
+        // While running on a fallback endpoint, periodically probe the primary
+        // and fail back when it recovers.
+        if pool.note_poll(FAILOVER_PROBE_POLLS) {
+            try_failback(&client, &config, &mut pool, &state, &mut worker_id).await;
         }
     }
 }
 
-async fn register(client: &reqwest::Client, config: &WorkerConfig) -> Result<(String, String)> {
-    let url = format!("{}/workers/register", config.conductor_url);
+async fn register(
+    client: &reqwest::Client,
+    config: &WorkerConfig,
+    conductor_url: &str,
+) -> Result<(String, String)> {
+    let url = format!("{conductor_url}/workers/register");
     let body = serde_json::json!({
         "name": config.name,
         "capabilities": config.capabilities
@@ -599,6 +817,82 @@ mod tests {
             let parsed: Expected =
                 serde_json::from_value(json).expect("valid WorkerResources JSON");
             assert!(parsed.max_ram_mb > 0);
+        }
+    }
+
+    #[test]
+    fn parse_conductor_list_splits_trims_and_drops_empties() {
+        assert_eq!(
+            parse_conductor_list(" http://a:8091 , http://b:8091 ,, "),
+            vec!["http://a:8091".to_string(), "http://b:8091".to_string()]
+        );
+        assert_eq!(
+            parse_conductor_list("http://only:8091"),
+            vec!["http://only:8091".to_string()]
+        );
+        assert!(parse_conductor_list(" , ").is_empty());
+    }
+
+    #[test]
+    fn pool_failover_advances_only_after_threshold_and_success() {
+        let mut p = ConductorPool::new(vec!["a".into(), "b".into(), "c".into()]);
+        assert_eq!(p.active_url(), "a");
+        assert!(!p.is_fallback());
+
+        // One failure is below threshold — stay put.
+        p.note_network_failure();
+        assert_eq!(p.failover_target(2), None);
+
+        // Second consecutive failure → next endpoint is the target.
+        p.note_network_failure();
+        assert_eq!(p.failover_target(2), Some(1));
+
+        // A success resets the streak (flaky conductor doesn't bounce us).
+        p.note_success();
+        assert_eq!(p.failover_target(2), None);
+
+        // Fail over for real: activate only after successful registration.
+        p.note_network_failure();
+        p.note_network_failure();
+        assert_eq!(p.failover_target(2), Some(1));
+        p.activate(1);
+        assert_eq!(p.active_url(), "b");
+        assert!(p.is_fallback());
+
+        // Walk to the last endpoint, then exhaustion keeps us there.
+        p.note_network_failure();
+        p.note_network_failure();
+        assert_eq!(p.failover_target(2), Some(2));
+        p.activate(2);
+        p.note_network_failure();
+        p.note_network_failure();
+        assert_eq!(p.failover_target(2), None);
+        assert_eq!(p.active_url(), "c");
+    }
+
+    #[test]
+    fn pool_probes_primary_only_while_on_fallback() {
+        let mut p = ConductorPool::new(vec!["a".into(), "b".into()]);
+
+        // On the primary: never probe-due, no matter how many polls.
+        for _ in 0..10 {
+            assert!(!p.note_poll(3));
+        }
+
+        // On a fallback: probe every `probe_interval` polls, counter resets
+        // when a probe fires.
+        p.activate(1);
+        assert!(!p.note_poll(3)); // 1
+        assert!(!p.note_poll(3)); // 2
+        assert!(p.note_poll(3));  // 3 → due, resets
+        assert!(!p.note_poll(3)); // 1 again
+        assert!(!p.note_poll(3)); // 2
+        assert!(p.note_poll(3));  // due again
+
+        // Back on the primary: probes stop.
+        p.activate(0);
+        for _ in 0..10 {
+            assert!(!p.note_poll(3));
         }
     }
 }

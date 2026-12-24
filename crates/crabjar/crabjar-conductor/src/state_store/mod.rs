@@ -165,6 +165,42 @@ impl StateStore {
             [],
         );
 
+        // Migration: capability/trust columns for tasks (idempotent). These
+        // joined CREATE TABLE after old DBs were created — without them, task
+        // dispatch against a stale DB fails with "no column named ...".
+        // (2026-12-24: ftw3's conductor hit exactly this during failover.)
+        let _ = db.execute(
+            "ALTER TABLE tasks ADD COLUMN required_capabilities TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = db.execute(
+            "ALTER TABLE tasks ADD COLUMN trust_level_required INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+
+        // Migration: trust + auth-token columns for workers (idempotent).
+        // NOTE: auth_token is added WITHOUT the UNIQUE constraint carried by
+        // the fresh-CREATE TABLE definition — SQLite cannot ALTER-add a UNIQUE
+        // column, and the constraint is not load-bearing at runtime. Fresh DBs
+        // keep UNIQUE; migrated ones differ only in that constraint.
+        let _ = db.execute(
+            "ALTER TABLE workers ADD COLUMN trust_level INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = db.execute(
+            "ALTER TABLE workers ADD COLUMN successful_tasks INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = db.execute(
+            "ALTER TABLE workers ADD COLUMN failed_tasks INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = db.execute("ALTER TABLE workers ADD COLUMN auth_token TEXT", []);
+        let _ = db.execute(
+            "ALTER TABLE workers ADD COLUMN token_expires_at TEXT",
+            [],
+        );
+
         Ok(Self { db })
     }
 }
