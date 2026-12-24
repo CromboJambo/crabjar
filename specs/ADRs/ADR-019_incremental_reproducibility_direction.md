@@ -167,3 +167,9 @@ Options rejected: (2) `[patch]` via crabjar flake input — two resolution paths
 1. `labctl apply <machine>` — SSH deploy: sudo-install pattern, `dinit-check` before start, boot.d symlinks from `boot.d.txt`, stop→reload→start cycle for changed units (reload is mandatory for command-line changes), logfile parent dirs created.
 2. Drift check as a labctl feature (`render --diff-live`): SSH read + semantic compare — rolecall/triage can consume it.
 3. Backfill remaining dinit machines (jambo conductor/kev-9b/orchestrator units; lappy/artix-box wrappers); policies.toml rendering once policy bodies land in the manifest (`[riod.policies.*]` currently carries names only).
+
+### Increment 2: first live apply — jambo riod + chitin-session (2026-12-24)
+
+First real `render → install` cycle (increment 1 was render-only against captured state). jambo gets its first riod deployment: hermetic nix build 0.1.1 replacing a stale Nov-13 binary (prior `/etc/riod` artifacts were flint-era leftovers), dinit units `riod` + `chitin-session`, riod profile purpose=`rendering` + matching `rendering-anytime` policy, setpriv wrapper chain mirroring ftw3, linger enabled for the Wayland socket parent at boot.
+
+Verified: ledger shows `intent_granted` (policy rendering-anytime, risk low) → `allocation_granted` gpus=[1] ram=512 ttl=900; drift diff rendered-vs-live **3/3 MATCH**; chitin-ctl + web console (tailscale serve :9443 → loopback :8090, JWT) exercise the control path under dinit. The render loop's output installed cleanly on a second machine with zero hand-edits — the schema carried the deployment knowledge end to end.
