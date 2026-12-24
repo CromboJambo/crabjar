@@ -173,3 +173,13 @@ Options rejected: (2) `[patch]` via crabjar flake input — two resolution paths
 First real `render → install` cycle (increment 1 was render-only against captured state). jambo gets its first riod deployment: hermetic nix build 0.1.1 replacing a stale Nov-13 binary (prior `/etc/riod` artifacts were flint-era leftovers), dinit units `riod` + `chitin-session`, riod profile purpose=`rendering` + matching `rendering-anytime` policy, setpriv wrapper chain mirroring ftw3, linger enabled for the Wayland socket parent at boot.
 
 Verified: ledger shows `intent_granted` (policy rendering-anytime, risk low) → `allocation_granted` gpus=[1] ram=512 ttl=900; drift diff rendered-vs-live **3/3 MATCH**; chitin-ctl + web console (tailscale serve :9443 → loopback :8090, JWT) exercise the control path under dinit. The render loop's output installed cleanly on a second machine with zero hand-edits — the schema carried the deployment knowledge end to end.
+
+### Increment 3: fleet backfill complete — lappy, artix-box, ftw3 remainder (2026-12-24)
+
+All dinit machines now carry deployment specs in lab.toml. Live capture → render → drift proof: **21/21 MATCH** across lappy (4 units + 1 profile), artix-box (5 units + 4 profiles), ftw3 (5 units + 2 profiles). Findings encoded:
+
+- **Separator normalization**: live units mix `depends-on:` colon syntax with `=`; dinit accepts both (dinit-check clean on lappy/artix-box). Drift comparison normalizes separators; rendered output uses `=`.
+- **`run-as` support** added to UnitSpec (artix-box homeassistant/cloudflared run as root).
+- **cloudflared drift**: artix-box's CF tunnel (HA external access via ha.crombo.dev) was running + boot-linked but UNDECLARED — an invisible dependency, now captured with profile.
+- **Faithful-capture rule**: `smooth_recovery = false` wherever the live unit carries no directive (renderer defaults to true); lappy/artix profiles keep ttl_secs=604800 despite the dormant-timeout advisory — reproduce first, improve later.
+- Unlinked units documented as boot=false (lappy hermes-gateway/lappy-worker): parity without behavior change. sovnode remains systemd — renderer explicitly out of scope, separate lane.
