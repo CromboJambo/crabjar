@@ -209,3 +209,11 @@ Safety model:
 Target resolution: operator ssh alias first (encodes the verified access path — user, port, identity file; sovnode = root@…:8822), manifest-derived `user@ip` as fallback; first reachable candidate wins, failures reported together.
 
 Dogfooded on sovnode: dry-run and real run both correctly no-op (15 artifacts MATCH, exit 0, zero writes) — render's determinism promise now holds through the install path.
+
+### Increment 6: dinit apply lane + `labctl drift` (2026-12-24)
+
+apply now dispatches on `init`. The dinit lane installs units to `/etc/dinit.d`, riod profiles to `/etc/riod/services` (compared as parsed TOML — key order and formatting never count as drift), reconciles boot.d symlinks (enable-only; extra live links are report-only), creates logfile parent directories, and validates with `dinit-check` — on failure every installed file is rolled back from `/run` backups. Same safety model as the systemd lane: semantic comparison, enable-only reconciliation, never restarts.
+
+`labctl drift <machine>` is the new read-only command (no sudo needed): classifies every declared artifact plus enablement/boot state against live, prints per-artifact status, exits 1 when drift is found — consumable by rolecall/triage as a health check. This productizes the ad-hoc capture scripts that proved increments 1–4.
+
+Fleet verification: `drift` clean on all five machines (ftw3 7 artifacts, jambo 8, artix-box 10, lappy 6, sovnode 15) — the Rust semantic comparison reproduces the Python drift proofs fleet-wide. 23 unit tests; development caught two real bugs the tests earned their keep on: dinit separator precedence (first `=`/`:` in the line wins, so values may contain the other) and TOML table membership (keys after a `[table]` header belong to that table — reordering across headers changes meaning).
