@@ -223,3 +223,11 @@ Fleet verification: `drift` clean on all five machines (ftw3 7 artifacts, jambo 
 Fleet sweep: every machine with deployment specs checked in parallel (`thread::scope`; each worker reloads the manifest itself — trivial cost, no shared-borrow gymnastics), results aggregated in manifest order. Exit codes are scriptable: 0 = all clean, 1 = drift found, 2 = unreachable machines only (liveness stays rolecall/triage's job). The check core (`check_machine` → `DriftReport`) is shared by single-machine `drift` and the sweep; `classify_all` no longer prints.
 
 Verified: real sweep 5/5 clean in ~5s wall / 1s user (parallelism confirmed); detection path proven with a doctored manifest copy — ftw3's strata-ftw3 command altered in the copy → exactly that artifact flagged, exit 1, live state untouched. Cron-able as `labctl drift-fleet || alert`.
+
+### Increment 8: policies.toml rendering (2026-12-24)
+
+`[riod.policies.<machine>]` previously held only policy *names* — nothing parsed them, and they had already drifted out of accuracy (ftw3 declared `inference-always`, which never existed live). Each section now carries the machine's full `/etc/riod/policies.toml` as a verbatim `body = '''...'''` capture; `body` is required — a declared policy file without one would be dead config again. Render writes it verbatim; drift and apply compare parsed TOML (`Kind::RiodPolicies` → `toml_equal`), so comments and formatting never count as drift.
+
+Scope: only ftw3 (4 policies) and jambo (3) have a live policies.toml; artix-box/lappy run the riod daemon without a policy file, sovnode has no riod.
+
+Verified: rendered output byte-identical to the live captures on both machines; drift and apply dry-run report `policies.toml match`; fleet sweep 5/5 clean (ftw3/jambo now 8 artifacts each). 24 unit tests.
