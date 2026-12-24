@@ -64,14 +64,22 @@ struct ReportBody<'a> {
     result: Option<&'a str>,
 }
 
-/// Shared worker state (auth token).
+/// Shared worker state (auth token + lifecycle).
 struct WorkerState {
     auth_token: Option<String>,
+    /// When the current auth_token was issued/received — drives proactive refresh.
+    token_issued_at: Option<Instant>,
+    /// Worker name (used for /workers/login re-authentication).
+    worker_name: String,
 }
 
 impl WorkerState {
-    fn new() -> Self {
-        Self { auth_token: None }
+    fn new(worker_name: String) -> Self {
+        Self {
+            auth_token: None,
+            token_issued_at: None,
+            worker_name,
+        }
     }
 }
 
@@ -83,7 +91,7 @@ pub async fn run(config: WorkerConfig) -> Result<()> {
         .timeout(Duration::from_secs(30))
         .build()?;
 
-    let state = Arc::new(Mutex::new(WorkerState::new()));
+    let state = Arc::new(Mutex::new(WorkerState::new(config.name.clone())));
 
     // Register with conductor
     let (worker_id, auth_token) = register(&client, &config).await?;
@@ -92,13 +100,43 @@ pub async fn run(config: WorkerConfig) -> Result<()> {
     {
         let mut s = state.lock().await;
         s.auth_token = Some(auth_token);
+        s.token_issued_at = Some(Instant::now());
     }
 
     // Main poll loop
     let mut last_heartbeat = Instant::now();
     let heartbeat_interval = Duration::from_secs(30);
+    let mut worker_id = worker_id;
 
     loop {
+        // Proactive token refresh: conductor JWTs expire (~1h default TTL) and
+        // BOTH /tasks/for-worker (poll) and /tasks/{id}/result (report) are
+        // JWT-protected — a stale token silently bricks the worker while its
+        // public heartbeats keep it looking online. Re-login via the public
+        // /workers/login endpoint before expiry.
+        if token_needs_refresh(&state).await {
+            match relogin(&client, &config.conductor_url, &config.name).await {
+                Ok((new_worker_id, new_token)) => {
+                    if new_worker_id != worker_id {
+                        warn!(
+                            old = %worker_id,
+                            new = %new_worker_id,
+                            "Conductor issued a different worker_id on login — adopting it"
+                        );
+                        worker_id = new_worker_id;
+                    }
+                    let mut s = state.lock().await;
+                    s.auth_token = Some(new_token);
+                    s.token_issued_at = Some(Instant::now());
+                    drop(s);
+                    info!("Auth token refreshed proactively via /workers/login");
+                }
+                Err(e) => {
+                    warn!(error = %e, "Proactive token refresh failed — retrying next cycle");
+                }
+            }
+        }
+
         // Send periodic heartbeat
         if last_heartbeat.elapsed() >= heartbeat_interval {
             send_heartbeat(&client, &config.conductor_url, &worker_id, &state).await;
@@ -169,6 +207,67 @@ async fn register(client: &reqwest::Client, config: &WorkerConfig) -> Result<(St
     let auth_token = reg
         .auth_token
         .ok_or_else(|| anyhow!("No auth_token in registration response"))?;
+
+    Ok((worker_id, auth_token))
+}
+
+/// How often to proactively re-login. Conductor JWTs default to a 1h TTL
+/// (crabjar-conductor `DEFAULT_TOKEN_TTL_SECS`); refresh at 50min by default.
+/// Override with CRABJAR_WORKER_TOKEN_REFRESH_SECS (useful for tests).
+fn token_refresh_interval() -> Duration {
+    refresh_interval_from(
+        std::env::var("CRABJAR_WORKER_TOKEN_REFRESH_SECS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn refresh_interval_from(raw: Option<&str>) -> Duration {
+    raw.and_then(|v| v.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(3000))
+}
+
+/// True when the current token is missing or old enough to refresh.
+async fn token_needs_refresh(state: &Arc<Mutex<WorkerState>>) -> bool {
+    let s = state.lock().await;
+    match s.token_issued_at {
+        None => true,
+        Some(issued) => issued.elapsed() >= token_refresh_interval(),
+    }
+}
+
+/// Re-authenticate via the public /workers/login endpoint (refreshes the JWT
+/// for an existing worker by name). Returns (worker_id, auth_token).
+async fn relogin(
+    client: &reqwest::Client,
+    conductor_url: &str,
+    name: &str,
+) -> Result<(String, String)> {
+    let url = format!("{conductor_url}/workers/login");
+    let body = serde_json::json!({ "name": name });
+
+    let resp = client.post(&url).json(&body).send().await?;
+    if !resp.status().is_success() {
+        return Err(anyhow!("Login failed: {}", resp.status()));
+    }
+
+    let reg: RegisterResponse = resp.json().await?;
+    if reg.status != "authenticated" {
+        return Err(anyhow!(
+            "Login failed: {} - {}",
+            reg.status,
+            reg.message.unwrap_or_default()
+        ));
+    }
+
+    let worker_id = reg
+        .worker_id
+        .ok_or_else(|| anyhow!("No worker_id in login response"))?;
+    let auth_token = reg
+        .auth_token
+        .ok_or_else(|| anyhow!("No auth_token in login response"))?;
 
     Ok((worker_id, auth_token))
 }
@@ -293,18 +392,44 @@ async fn poll_for_tasks(
 ) -> Result<Option<TaskInfo>> {
     let url = format!("{conductor_url}/tasks/for-worker/{worker_id}");
 
-    let s = state.lock().await;
-    let token = match &s.auth_token {
-        Some(t) => t.clone(),
-        None => return Err(anyhow!("No auth token available")),
+    let (token, worker_name) = {
+        let s = state.lock().await;
+        let token = match &s.auth_token {
+            Some(t) => t.clone(),
+            None => return Err(anyhow!("No auth token available")),
+        };
+        (token, s.worker_name.clone())
     };
-    drop(s);
 
-    let resp = client
+    let mut resp = client
         .get(&url)
         .header("Authorization", format!("Bearer {token}"))
         .send()
         .await?;
+
+    // Reactive refresh: if the token expired between proactive cycles (or the
+    // conductor restarted with a new secret), re-login once and retry.
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        warn!("Poll got 401 — re-authenticating via /workers/login");
+        let (new_worker_id, new_token) = relogin(client, conductor_url, &worker_name).await?;
+        if new_worker_id != worker_id {
+            warn!(
+                old = %worker_id,
+                new = %new_worker_id,
+                "Conductor issued a different worker_id on login"
+            );
+        }
+        {
+            let mut s = state.lock().await;
+            s.auth_token = Some(new_token.clone());
+            s.token_issued_at = Some(Instant::now());
+        }
+        resp = client
+            .get(&url)
+            .header("Authorization", format!("Bearer {new_token}"))
+            .send()
+            .await?;
+    }
 
     if !resp.status().is_success() {
         return Err(anyhow!("Poll failed: {}", resp.status()));
@@ -344,19 +469,38 @@ async fn report_result(
     let url = format!("{conductor_url}/tasks/{task_id}/result");
     let body = ReportBody { status, result };
 
-    let s = state.lock().await;
-    let token = match &s.auth_token {
-        Some(t) => t.clone(),
-        None => return Err(anyhow!("No auth token available")),
+    let (token, worker_name) = {
+        let s = state.lock().await;
+        let token = match &s.auth_token {
+            Some(t) => t.clone(),
+            None => return Err(anyhow!("No auth token available")),
+        };
+        (token, s.worker_name.clone())
     };
-    drop(s);
 
-    let resp = client
+    let mut resp = client
         .post(&url)
         .header("Authorization", format!("Bearer {token}"))
         .json(&body)
         .send()
         .await?;
+
+    // Reactive refresh: re-login once on 401 and retry (see poll_for_tasks).
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        warn!("Report got 401 — re-authenticating via /workers/login");
+        let (_new_worker_id, new_token) = relogin(client, conductor_url, &worker_name).await?;
+        {
+            let mut s = state.lock().await;
+            s.auth_token = Some(new_token.clone());
+            s.token_issued_at = Some(Instant::now());
+        }
+        resp = client
+            .post(&url)
+            .header("Authorization", format!("Bearer {new_token}"))
+            .json(&body)
+            .send()
+            .await?;
+    }
 
     if !resp.status().is_success() {
         return Err(anyhow!("Report failed: {}", resp.status()));
@@ -370,6 +514,7 @@ async fn report_result(
         {
             let mut s = state.lock().await;
             s.auth_token = Some(new_token.to_string());
+            s.token_issued_at = Some(Instant::now());
         }
         info!("Auth token refreshed after task completion");
     }
@@ -386,6 +531,18 @@ struct TaskResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_interval_from_env_parsing() {
+        assert_eq!(refresh_interval_from(Some("120")), Duration::from_secs(120));
+        // Missing / unparseable / zero → safe default (50min < 1h conductor TTL)
+        assert_eq!(refresh_interval_from(None), Duration::from_secs(3000));
+        assert_eq!(
+            refresh_interval_from(Some("garbage")),
+            Duration::from_secs(3000)
+        );
+        assert_eq!(refresh_interval_from(Some("0")), Duration::from_secs(3000));
+    }
 
     #[test]
     fn config_defaults() {
