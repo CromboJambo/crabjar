@@ -21,6 +21,15 @@ struct Args {
     /// Additional capabilities (comma-separated)
     #[arg(long)]
     capabilities: Option<String>,
+
+    /// Run in supervisor mode: heartbeat to the conductor with the local
+    /// model inventory instead of registering as a task-polling worker
+    #[arg(long)]
+    supervisor: bool,
+
+    /// Locally hosted models for supervisor mode: name=url,name=url
+    #[arg(long, default_value = "")]
+    models: String,
 }
 
 #[tokio::main]
@@ -33,6 +42,7 @@ async fn main() -> Result<()> {
 
     let mut config = crabjar_worker::WorkerConfig {
         conductor_urls: crabjar_worker::parse_conductor_list(&args.conductor),
+        models: crabjar_worker::parse_models_list(&args.models),
         ..Default::default()
     };
     if let Some(name) = args.name {
@@ -44,6 +54,10 @@ async fn main() -> Result<()> {
         }
     }
 
-    crabjar_worker::run(config).await?;
+    if args.supervisor {
+        crabjar_worker::run_supervisor(config).await?;
+    } else {
+        crabjar_worker::run(config).await?;
+    }
     Ok(())
 }

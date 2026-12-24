@@ -20,6 +20,16 @@ pub struct WorkerConfig {
     pub conductor_urls: Vec<String>,
     pub name: String,
     pub capabilities: Vec<String>,
+    /// Locally hosted models reported by supervisor mode (`--models`).
+    /// Unused in worker/task-polling mode.
+    pub models: Vec<ModelSpec>,
+}
+
+/// A locally hosted model a supervisor reports to the conductor.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelSpec {
+    pub name: String,
+    pub url: String,
 }
 
 impl Default for WorkerConfig {
@@ -37,6 +47,7 @@ impl Default for WorkerConfig {
             conductor_urls: vec!["http://localhost:8091".to_string()],
             name: hostname,
             capabilities: caps,
+            models: vec![],
         }
     }
 }
@@ -48,6 +59,28 @@ pub fn parse_conductor_list(raw: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from)
+        .collect()
+}
+
+/// Parse a `name=url,name=url` model inventory list. Malformed entries
+/// (missing `=`, empty name or url) are skipped rather than fatal — a typo
+/// in one model shouldn't brick supervisor startup.
+pub fn parse_models_list(raw: &str) -> Vec<ModelSpec> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|entry| {
+            let (name, url) = entry.split_once('=')?;
+            let name = name.trim();
+            let url = url.trim();
+            if name.is_empty() || url.is_empty() {
+                return None;
+            }
+            Some(ModelSpec {
+                name: name.to_string(),
+                url: url.to_string(),
+            })
+        })
         .collect()
 }
 
@@ -386,6 +419,201 @@ pub async fn run(config: WorkerConfig) -> Result<()> {
         // and fail back when it recovers.
         if pool.note_poll(FAILOVER_PROBE_POLLS) {
             try_failback(&client, &config, &mut pool, &state, &mut worker_id).await;
+        }
+    }
+}
+
+/// Probe one model endpoint. ANY HTTP response counts as healthy — a 401
+/// from an auth-gated server still proves the model service is up; only
+/// connection errors/timeouts mean down. Never fails: returns the probe
+/// result as JSON for the heartbeat body.
+async fn probe_model(client: &reqwest::Client, model: &ModelSpec) -> serde_json::Value {
+    let started = Instant::now();
+    match client
+        .get(&model.url)
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+    {
+        Ok(resp) => serde_json::json!({
+            "name": model.name,
+            "url": model.url,
+            "healthy": true,
+            "status": resp.status().as_u16(),
+            "latency_ms": started.elapsed().as_millis(),
+        }),
+        Err(e) => serde_json::json!({
+            "name": model.name,
+            "url": model.url,
+            "healthy": false,
+            "error": e.to_string(),
+        }),
+    }
+}
+
+/// One supervisor heartbeat cycle: probe all configured models concurrently,
+/// then POST the inventory to the public `/workers/heartbeat/supervisor`
+/// endpoint (upserts by id — no registration step needed).
+async fn supervisor_heartbeat_cycle(
+    client: &reqwest::Client,
+    conductor_url: &str,
+    config: &WorkerConfig,
+) -> Result<()> {
+    let mut set = tokio::task::JoinSet::new();
+    for model in &config.models {
+        // JoinSet requires 'static futures: clone the Arc-backed client and
+        // the (tiny) ModelSpec into each task.
+        let client = client.clone();
+        let model = model.clone();
+        set.spawn(async move { probe_model(&client, &model).await });
+    }
+    let mut models_json = Vec::new();
+    while let Some(probed) = set.join_next().await {
+        models_json.push(probed.unwrap_or_else(|e| {
+            serde_json::json!({ "healthy": false, "error": format!("probe task failed: {e}") })
+        }));
+    }
+    // Stable ordering regardless of probe completion order.
+    models_json.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
+    let healthy = models_json
+        .iter()
+        .filter(|m| m["healthy"] == serde_json::Value::Bool(true))
+        .count();
+
+    let body = serde_json::json!({
+        "id": config.name,
+        "ready": true,
+        "health": {
+            "host": config.name,
+            "worker_version": env!("CARGO_PKG_VERSION"),
+            "models": models_json,
+            "model_count": models_json.len(),
+            "healthy_models": healthy,
+        }
+    });
+
+    let url = format!("{conductor_url}/workers/heartbeat/supervisor");
+    let resp = client.post(&url).json(&body).send().await?;
+    if !resp.status().is_success() {
+        return Err(anyhow!("Supervisor heartbeat failed: {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Supervisor main loop (Phase A of supervisor-worker-vm orchestration):
+/// periodic heartbeats carrying the local model inventory, with the same
+/// ConductorPool failover/failback mechanics as worker mode. No worker
+/// registration or task polling — execution arrives via deployments later
+/// (SUPERVISOR-DEPLOYMENT-READINESS Phase B).
+pub async fn run_supervisor(config: WorkerConfig) -> Result<()> {
+    info!(
+        name = %config.name,
+        conductors = %config.conductor_urls.join(","),
+        models = config.models.len(),
+        "Starting crabjar-worker supervisor"
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let mut pool = ConductorPool::new(config.conductor_urls.clone());
+
+    // Initial heartbeat — try endpoints in priority order so the supervisor
+    // can start while its primary conductor is down.
+    let mut established = false;
+    for (idx, url) in config.conductor_urls.iter().enumerate() {
+        match supervisor_heartbeat_cycle(&client, url, &config).await {
+            Ok(()) => {
+                pool.activate(idx);
+                established = true;
+                break;
+            }
+            Err(e) => warn!(
+                conductor = %url,
+                error = %e,
+                "Supervisor heartbeat failed — trying next conductor"
+            ),
+        }
+    }
+    if !established {
+        return Err(anyhow!("No conductor accepted the initial supervisor heartbeat"));
+    }
+    info!(
+        conductor = pool.active_url(),
+        models = config.models.len(),
+        "Supervisor heartbeat established"
+    );
+
+    let heartbeat_interval = Duration::from_secs(30);
+    loop {
+        tokio::time::sleep(heartbeat_interval).await;
+        let conductor = pool.active_url().to_string();
+        match supervisor_heartbeat_cycle(&client, &conductor, &config).await {
+            Ok(()) => {
+                pool.note_success();
+                debug!(conductor = %conductor, "Supervisor heartbeat sent");
+            }
+            Err(e) if is_network_err(&e) => {
+                warn!(
+                    conductor = %conductor,
+                    error = %e,
+                    "Supervisor heartbeat failed — conductor unreachable"
+                );
+                pool.note_network_failure();
+                if let Some(next_idx) = pool.failover_target(FAILOVER_FAILURE_THRESHOLD) {
+                    let next = config.conductor_urls[next_idx].clone();
+                    match supervisor_heartbeat_cycle(&client, &next, &config).await {
+                        Ok(()) => {
+                            pool.activate(next_idx);
+                            warn!(
+                                conductor = %next,
+                                "SUPERVISOR FAILOVER — heartbeating fallback conductor"
+                            );
+                        }
+                        Err(re) => error!(
+                            conductor = %next,
+                            error = %re,
+                            "Supervisor failover heartbeat failed — retrying next cycle"
+                        ),
+                    }
+                }
+            }
+            Err(e) => warn!(error = %e, "Supervisor heartbeat error"),
+        }
+
+        // While on a fallback endpoint, periodically probe the primary and
+        // fail back when it recovers (same cadence as worker mode).
+        if pool.note_poll(FAILOVER_PROBE_POLLS) {
+            let primary = pool.primary_url().to_string();
+            let probe = format!("{primary}/fleet/status");
+            let reachable = client
+                .get(&probe)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false);
+            if reachable {
+                match supervisor_heartbeat_cycle(&client, &primary, &config).await {
+                    Ok(()) => {
+                        pool.activate(0);
+                        info!(
+                            conductor = %primary,
+                            "Primary conductor recovered — SUPERVISOR FAILED BACK"
+                        );
+                    }
+                    Err(e) => warn!(
+                        conductor = %primary,
+                        error = %e,
+                        "Supervisor failback heartbeat failed — staying on fallback"
+                    ),
+                }
+            }
         }
     }
 }
@@ -831,6 +1059,27 @@ mod tests {
             vec!["http://only:8091".to_string()]
         );
         assert!(parse_conductor_list(" , ").is_empty());
+    }
+
+    #[test]
+    fn parse_models_list_handles_name_url_pairs_and_skips_malformed() {
+        let models = parse_models_list(
+            " strata-qwen4=http://127.0.0.1:8090 , coder-1.5b=http://127.0.0.1:8081 , bad-entry , =http://x , nope= ",
+        );
+        assert_eq!(
+            models,
+            vec![
+                ModelSpec {
+                    name: "strata-qwen4".into(),
+                    url: "http://127.0.0.1:8090".into(),
+                },
+                ModelSpec {
+                    name: "coder-1.5b".into(),
+                    url: "http://127.0.0.1:8081".into(),
+                },
+            ]
+        );
+        assert!(parse_models_list("").is_empty());
     }
 
     #[test]
