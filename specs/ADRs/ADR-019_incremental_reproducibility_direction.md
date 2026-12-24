@@ -148,3 +148,22 @@ Verified: cargo 91 + 8 tests green (API-compatible across the rev gap — snapsh
 Options rejected: (2) `[patch]` via crabjar flake input — two resolution paths (cargo vs nix) is the drift this ADR exists to kill, plus untested `--locked` interaction. Option 1 (custom vendor derivation fighting crane's symlink behavior) — unnecessary once the dep graph stopped needing git vendoring.
 
 **Future upgrade path**: when the fleet Gitea runs a cargo registry (currently `not-running` per lab.toml), publish guard there and depend on it by version — then delete the vendored copy. Sync discipline until then: re-copy + bump the rev in `VENDORED.md` when riod needs guard API changes; drift is compile-time visible because riod pins its API surface.
+
+## Phase 3 Log — Declarative Config (Increment 1: render, 2026-12-24)
+
+### Shipped
+
+- **Schema**: per-machine deployment specs in lab.toml — `[machines.<name>.units.<unit>]` (command / boot / depends_on / logfile / restart / kind / comment) + `[machines.<name>.riod_services.<svc>]` (purpose / resources / binary / args). Parsed by labctl (`render.rs`), not home-lab-core: the v2 converter ignores unknown keys, so the canonical manifest and every existing command are untouched.
+- **`labctl render <machine> [--out DIR]`**: pure manifest→artifacts renderer — dinit units (fleet syntax rules encoded: single-line command validation, no `description` key, aligned columns, trailing newline) + riod service profiles (TOML, with the ttl/3 ≥ dormant_timeout warning). Deterministic: same manifest → same bytes, which makes `apply` idempotent and rendered-vs-live diffs meaningful. Refuses non-dinit machines (sovnode is systemd — separate renderer, not implemented).
+- **ftw3 backfill**: 3 units (riod daemon, strata-ftw3, llama-server-ftw3-cpu) + 2 riod profiles captured from live state. The inventory sections' `managed_by`/`description` prose stays as documentation; the structured specs are the rendering source of truth.
+
+### Verified
+
+- **Zero-drift proof**: rendered ftw3 artifacts vs live `/etc/dinit.d/*` + `/etc/riod/services/*.toml` — semantic diff (key=value multiset for units, TOML parse for profiles): **5/5 MATCH**. Files hand-maintained through several incidents reproduce exactly from structured manifest data.
+- 4 unit tests (fleet-syntax golden, multiline-command rejection, profile TOML round-trip, spec parsing); `labctl validate` regression clean with the new sections present.
+
+### Next increments
+
+1. `labctl apply <machine>` — SSH deploy: sudo-install pattern, `dinit-check` before start, boot.d symlinks from `boot.d.txt`, stop→reload→start cycle for changed units (reload is mandatory for command-line changes), logfile parent dirs created.
+2. Drift check as a labctl feature (`render --diff-live`): SSH read + semantic compare — rolecall/triage can consume it.
+3. Backfill remaining dinit machines (jambo conductor/kev-9b/orchestrator units; lappy/artix-box wrappers); policies.toml rendering once policy bodies land in the manifest (`[riod.policies.*]` currently carries names only).
