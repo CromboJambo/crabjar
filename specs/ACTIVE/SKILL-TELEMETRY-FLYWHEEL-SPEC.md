@@ -1,6 +1,6 @@
 # Skill Telemetry Flywheel — Usage Capture → Analysis → Curation Loop
 
-Status: Proposed (2026-12-23) — not yet implemented.
+Status: MVP implemented (2026-12-24, commit `076bda0`) — capture + stats live on CLI and MCP; phases 2–3 pending.
 Scope: New capture + analysis layer over the capability picker and MCP surface; `crabjar capability stats` CLI; usage-event storage. Additive — no change to picker selection behavior or the registry catalog.
 Prerequisites: `crabjar-capability-picker` (complete — archived spec in `specs/IMPLemented/CAPABILITY-PICKER-SPEC.md`), MCP capability tools (`de3851e`), `crates/telemetry` substrate (flight.db schema, DAGR span pipeline) available for phase 3.
 
@@ -86,12 +86,12 @@ Storage proposal (open question Q1): a `usage_events` table in the picker's own 
 
 Each act records its evidence source in the commit message; the next audit re-measures. The loop is deliberately human-in-the-loop on judgment — automation is for producing evidence cheaply, not for making the call.
 
-## §6 First Slice (MVP)
+## §6 First Slice (MVP) — implemented 2026-12-24 (`076bda0`)
 
-1. `usage_events` table + emit methods (sink port shape per Q1).
-2. Emit on picker `select` / `apply` / `activate` / `deactivate` — CLI path first; MCP shares the store, so both surfaces are captured by the same code.
-3. `crabjar capability stats` command: per-capability counts + rule effectiveness + zero-usage list.
-4. Tests: emit round-trip, stats aggregation, rationale preservation, digest truncation.
+1. `usage_events` table + emit methods (sink port shape per Q1). ✅
+2. Emit on picker `select` / `apply` / `activate` / `deactivate` — CLI path first; MCP shares the store, so both surfaces are captured by the same code. ✅
+3. `crabjar capability stats` command: per-capability counts + rule effectiveness + zero-usage list. ✅
+4. Tests: emit round-trip, stats aggregation, rationale preservation, digest truncation. ✅ (64 crate tests; loop demo verified all four event types, correlated and uncorrelated rule fires)
 
 **Phase 2:** MCP call logging with caller identity; task-domain clustering for curation reports.
 **Phase 3:** exec-pipeline integration — correlate `picker.apply` with command outcomes (`request → guard → concierge → telemetry → outcome`); DAGR span emission for terrarium visualization (the `crates/telemetry` `dagr_span_processor` pattern: OTel spans as source of truth, DAGR as transport, renderers disposable).
