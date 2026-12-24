@@ -44,6 +44,11 @@ struct Args {
     /// Max concurrent sandbox deployments in supervisor mode
     #[arg(long, default_value_t = 2)]
     max_concurrent: usize,
+
+    /// riod unix socket for cage-enforced deployment sandboxes
+    /// (e.g. /run/riod.sock; requires the riod daemon running with --cgroups)
+    #[arg(long)]
+    riod_socket: Option<String>,
 }
 
 #[tokio::main]
@@ -78,6 +83,8 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|_| "/tmp/crabjar-deployments".into()),
             },
             max_concurrent: args.max_concurrent,
+            riod_socket: args.riod_socket.map(std::path::PathBuf::from),
+            riod_client_id: format!("crabjar-supervisor:{}", config.name),
         };
         crabjar_worker::run_supervisor(config, sup_config).await?;
     } else {

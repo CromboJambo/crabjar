@@ -524,6 +524,13 @@ pub struct SupervisorConfig {
     pub workspace_root: PathBuf,
     /// Max concurrent sandbox executions (bash agent's MAX_CONCURRENT).
     pub max_concurrent: usize,
+    /// riod unix socket for cage-enforced sandboxes. When set, each deployment
+    /// gets a riod allocation whose cgroup carries the task's resource limits;
+    /// podman runs `--cgroups-disabled` and joins the cage via add_process.
+    /// None = podman-managed limits only (with retry-without-limits fallback).
+    pub riod_socket: Option<PathBuf>,
+    /// client_id presented to riod for allocations (e.g. "crabjar-supervisor:ftw3").
+    pub riod_client_id: String,
 }
 
 impl Default for SupervisorConfig {
@@ -533,6 +540,8 @@ impl Default for SupervisorConfig {
             repo_root: PathBuf::from("/home/crombo/projects/active"),
             workspace_root: Path::new(&home).join("crabjar-deployments"),
             max_concurrent: 2,
+            riod_socket: None,
+            riod_client_id: "crabjar-supervisor".to_string(),
         }
     }
 }
@@ -674,6 +683,136 @@ fn cgroup_limits_error(log: &str) -> bool {
     log.contains("cannot set limits without cgroups")
 }
 
+/// A granted riod allocation used as a sandbox cage.
+#[derive(Debug)]
+struct RiodCage {
+    allocation_id: String,
+}
+
+/// Minimal riod JSON-RPC client over a unix socket. One short-lived connection
+/// per call — the supervisor talks to riod a handful of times per deployment,
+/// so pooling isn't worth the lifecycle complexity. Critical protocol detail
+/// (from riod-client's documented pitfalls): half-close the write side after
+/// sending, or the daemon waits for EOF before responding.
+struct RiodClient {
+    socket: PathBuf,
+    client_id: String,
+}
+
+impl RiodClient {
+    fn new(socket: PathBuf, client_id: String) -> Self {
+        Self { socket, client_id }
+    }
+
+    /// Send one JSON-RPC call and return the `result` object. riod frames
+    /// newline-delimited JSON (server loops on `read_line`), so: write the
+    /// request, append a newline, read exactly one response line, then drop —
+    /// the EOF closes the server side. (`read_to_string` would wait forever
+    /// for an EOF that never comes while the server loops back for more
+    /// requests.) Success envelope is uniform: `{success: true, data: {...}}`;
+    /// errors carry `{success: false, data: {error}}` or a top-level `error`.
+    async fn call(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::UnixStream::connect(&self.socket).await?;
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": params,
+        });
+        stream.write_all(req.to_string().as_bytes()).await?;
+        stream.write_all(b"\n").await?;
+        stream.flush().await?;
+        let mut reader = tokio::io::BufReader::new(&mut stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        drop(reader); // ends the &mut borrow
+        drop(stream);
+
+        let resp: serde_json::Value = serde_json::from_str(line.trim())
+            .map_err(|e| anyhow!("riod {method}: malformed response: {e}"))?;
+        if let Some(err) = resp.get("error") {
+            // riod's error_response nests the detail under error.data.error.
+            let detail = err["data"]["error"]
+                .as_str()
+                .or(err["message"].as_str())
+                .unwrap_or("unknown error");
+            return Err(anyhow!("riod {method}: {detail}"));
+        }
+        let result = resp
+            .get("result")
+            .ok_or_else(|| anyhow!("riod {method}: missing result"))?;
+        if result["success"] == serde_json::Value::Bool(false) {
+            let detail = result["data"]["error"]
+                .as_str()
+                .or(result["data"]["message"].as_str())
+                .unwrap_or("unknown");
+            return Err(anyhow!("riod {method} rejected: {detail}"));
+        }
+        Ok(result.clone())
+    }
+
+    /// Allocate a CPU-only cage sized to the task's resources. The daemon
+    /// (running as root) creates /sys/fs/cgroup/riod/<id> with memory.max and
+    /// cpu.max already set — enforcement that works on dinit hosts where
+    /// rootless podman has no delegated cgroup subtree of its own.
+    async fn allocate(&self, memory_mb: u32, cpus: u32, timeout_seconds: u64) -> Result<RiodCage> {
+        let params = serde_json::json!({
+            "client_id": self.client_id,
+            "purpose": "deployment",
+            "gpus": [],
+            "ram_mb": memory_mb,
+            "cpu_percent": (cpus.max(1) as f32) * 100.0,
+            "ttl_secs": timeout_seconds.saturating_add(60),
+        });
+        let result = self.call("resources.allocate", params).await?;
+        let alloc = &result["data"]["allocation"];
+        let id = alloc["id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("riod allocate: missing allocation id"))?;
+        // cgroup_path null => daemon runs without --cgroups: the "cage" would
+        // carry no limits, so release and fall back to podman-managed limits.
+        if !alloc["cgroup_path"].is_string() {
+            let _ = self.release(id).await;
+            return Err(anyhow!(
+                "riod granted allocation without cgroup enforcement (daemon needs --cgroups)"
+            ));
+        }
+        Ok(RiodCage {
+            allocation_id: id.to_string(),
+        })
+    }
+
+    /// Move a process into the allocation's cage. riod writes cgroup.procs as
+    /// root, so the unprivileged supervisor never needs write access to the
+    /// cage itself. Call immediately after spawn: podman forks conmon/crun
+    /// later in its startup, and they inherit the cage.
+    async fn add_process(&self, allocation_id: &str, pid: u32) -> Result<()> {
+        self.call(
+            "resources.add_process",
+            serde_json::json!({
+                "allocation_id": allocation_id,
+                "client_id": self.client_id,
+                "pid": pid,
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn release(&self, allocation_id: &str) -> Result<()> {
+        self.call(
+            "resources.release",
+            serde_json::json!({
+                "allocation_id": allocation_id,
+                "client_id": self.client_id,
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+}
+
 /// Execute one deployment end-to-end: workspace setup → Podman sandbox
 /// (with timeout) → structured status reporting. Mirrors the flow validated
 /// by scripts/supervisor-agent.sh (Nov 2026), with three upgrades: raw spec
@@ -782,7 +921,38 @@ async fn execute_deployment(
         return;
     }
 
-    let build = |with_limits: bool| {
+    // riod cage allocation (Phase B.5): the root daemon creates a cgroup with
+    // the task's limits; podman runs --cgroups-disabled and joins the cage via
+    // add_process, so enforcement works even where rootless podman has no
+    // delegated cgroup subtree. Any failure falls back to podman-managed limits.
+    let riod = sup
+        .riod_socket
+        .as_ref()
+        .map(|p| RiodClient::new(p.clone(), sup.riod_client_id.clone()));
+    let mut cage: Option<RiodCage> = None;
+    if let Some(riod) = &riod {
+        match riod
+            .allocate(task.resources.memory_mb, task.resources.cpu, task.timeout_seconds)
+            .await
+        {
+            Ok(c) => {
+                info!(
+                    deployment_id = %deployment_id,
+                    allocation_id = %c.allocation_id,
+                    "riod cage allocated"
+                );
+                cage = Some(c);
+            }
+            Err(e) => warn!(
+                deployment_id = %deployment_id,
+                error = %e,
+                "riod allocation failed — falling back to podman resource limits"
+            ),
+        }
+    }
+    let use_cage = cage.is_some();
+
+    let build = |use_cage: bool| {
         let mut cmd = tokio::process::Command::new("podman");
         cmd.arg("run")
             .arg("--rm")
@@ -790,7 +960,10 @@ async fn execute_deployment(
             .arg(&container_name)
             .arg("--network")
             .arg("host");
-        if with_limits {
+        if use_cage {
+            // Limits come from the riod cage; podman must not manage cgroups.
+            cmd.arg("--cgroups").arg("disabled");
+        } else {
             cmd.arg("--memory")
                 .arg(format!("{}m", task.resources.memory_mb))
                 .arg("--cpus")
@@ -836,27 +1009,104 @@ async fn execute_deployment(
         container = %container_name,
         image = %image,
         repo_mounted = repo_mounted,
+        enforcement = if use_cage { "riod-cage" } else { "podman-limits" },
         "Starting sandbox"
     );
     let timeout_dur = Duration::from_secs(task.timeout_seconds.max(1));
     let started = Instant::now();
     let mut limits_applied = true;
-    let mut run = tokio::time::timeout(timeout_dur, build(true).output()).await;
+    let mut enforcement = if use_cage { "riod-cage" } else { "podman-limits" };
 
-    // Rootless podman on hosts without a delegated cgroup subtree (dinit /
-    // non-systemd) fails at container setup with "cannot set limits without
-    // cgroups" — before the task command ever runs, so retrying without
-    // resource caps is side-effect-safe. The outcome flags the degradation.
-    if let Ok(Ok(out)) = &run {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if !out.status.success() && cgroup_limits_error(&stderr) {
-            warn!(
-                deployment_id = %deployment_id,
-                "cgroup limits unavailable (rootless without delegation) — retrying without resource caps"
-            );
-            limits_applied = false;
-            run = tokio::time::timeout(timeout_dur, build(false).output()).await;
+    // Spawn first (not output()) so the podman pid can join the cage before
+    // podman forks conmon/crun — they inherit the cage membership.
+    let child = match build(use_cage).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            error!(deployment_id = %deployment_id, error = %e, "Sandbox spawn failed");
+            if let (Some(riod), Some(c)) = (&riod, &cage) {
+                let _ = riod.release(&c.allocation_id).await;
+            }
+            let _ = report_deployment_status(
+                &client,
+                &conductor_url,
+                &deployment_id,
+                "failed",
+                None,
+                None,
+                Some(&format!("sandbox spawn failed: {e}")),
+            )
+            .await;
+            return;
         }
+    };
+
+    // Join the riod cage (podman pid) before conmon/crun fork and inherit it.
+    // cage.is_some() implies riod.is_some(), so the tuple match suffices.
+    let joined = match (&riod, cage.as_ref(), child.id()) {
+        (Some(riod), Some(c), Some(pid)) => riod.add_process(&c.allocation_id, pid).await,
+        _ => Ok(()), // no cage to join
+    };
+    if let Err(e) = joined {
+        warn!(
+            deployment_id = %deployment_id,
+            error = %e,
+            "Could not join riod cage — running without resource enforcement"
+        );
+        enforcement = "none";
+        limits_applied = false;
+    }
+
+    let mut run = tokio::time::timeout(timeout_dur, child.wait_with_output()).await;
+
+    // Fallback (podman-limits mode only): rootless podman on hosts without a
+    // delegated cgroup subtree fails at setup with "cannot set limits without
+    // cgroups" — before the task command runs, so retrying without caps is
+    // side-effect-safe. The outcome flags the degradation.
+    let needs_limitless_retry = !use_cage && matches!(&run, Ok(Ok(out))
+        if !out.status.success()
+            && cgroup_limits_error(&String::from_utf8_lossy(&out.stderr)));
+    if needs_limitless_retry {
+        warn!(
+            deployment_id = %deployment_id,
+            "cgroup limits unavailable (rootless without delegation) — retrying without resource caps"
+        );
+        limits_applied = false;
+        enforcement = "none";
+        match build(false).spawn() {
+            Ok(c2) => {
+                run = tokio::time::timeout(timeout_dur, c2.wait_with_output()).await;
+            }
+            Err(e) => {
+                error!(deployment_id = %deployment_id, error = %e, "Sandbox retry spawn failed");
+                if let (Some(riod), Some(c)) = (&riod, &cage) {
+                    let _ = riod.release(&c.allocation_id).await;
+                }
+                let _ = report_deployment_status(
+                    &client,
+                    &conductor_url,
+                    &deployment_id,
+                    "failed",
+                    None,
+                    None,
+                    Some(&format!("sandbox retry spawn failed: {e}")),
+                )
+                .await;
+                return;
+            }
+        }
+    }
+
+    // Release the cage on every completion path (best-effort; TTL reclaims orphans).
+    let released = match (&riod, &cage) {
+        (Some(riod), Some(c)) => riod.release(&c.allocation_id).await,
+        _ => Ok(()),
+    };
+    if let Err(e) = released {
+        warn!(
+            deployment_id = %deployment_id,
+            error = %e,
+            "riod release failed — allocation expires via TTL"
+        );
     }
 
     match run {
@@ -898,12 +1148,18 @@ async fn execute_deployment(
                     .unwrap_or_else(|| {
                         serde_json::json!({ "exit_code": 0, "duration_secs": elapsed })
                     });
-                // Flag degradation inside the structured outcome when the
-                // sandbox wrote a JSON object we can extend.
-                if let Some(obj) = outcome.as_object_mut().filter(|_| !limits_applied) {
-                    obj.insert("limits_applied".to_string(), serde_json::json!(false));
+                // Record the enforcement source (and degradation) inside the
+                // structured outcome when the sandbox wrote a JSON object.
+                if let Some(obj) = outcome.as_object_mut() {
+                    obj.insert(
+                        "resource_enforcement".to_string(),
+                        serde_json::json!(enforcement),
+                    );
+                    if !limits_applied {
+                        obj.insert("limits_applied".to_string(), serde_json::json!(false));
+                    }
                 }
-                info!(deployment_id = %deployment_id, elapsed_secs = elapsed, limits_applied = limits_applied, "Deployment completed");
+                info!(deployment_id = %deployment_id, elapsed_secs = elapsed, enforcement = enforcement, "Deployment completed");
                 let _ = report_deployment_status(
                     &client,
                     &conductor_url,
@@ -921,7 +1177,7 @@ async fn execute_deployment(
                     tail_chars(&log, 400)
                 );
                 if !limits_applied {
-                    error.push_str(" [resource limits not applied: cgroup delegation unavailable]");
+                    error.push_str(" [no resource enforcement applied]");
                 }
                 error!(deployment_id = %deployment_id, exit_code = code, "Deployment failed");
                 let _ = report_deployment_status(
@@ -937,16 +1193,16 @@ async fn execute_deployment(
             }
         }
         Ok(Err(e)) => {
-            // podman binary missing or spawn failure.
-            error!(deployment_id = %deployment_id, error = %e, "Sandbox spawn failed");
+            // wait_with_output failed (rare io error on the child).
+            error!(deployment_id = %deployment_id, error = %e, "Sandbox wait failed");
             let _ = report_deployment_status(
                 &client,
                 &conductor_url,
                 &deployment_id,
                 "failed",
+                Some(&container_name),
                 None,
-                None,
-                Some(&format!("sandbox spawn failed: {e}")),
+                Some(&format!("sandbox execution error: {e}")),
             )
             .await;
         }
@@ -1644,6 +1900,107 @@ mod tests {
         ));
         assert!(!cgroup_limits_error("Error: container not found"));
         assert!(!cgroup_limits_error(""));
+    }
+
+    fn riod_test_socket(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("riod-test-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("riod.sock");
+        let _ = std::fs::remove_file(&sock);
+        sock
+    }
+
+    #[tokio::test]
+    async fn riod_client_parses_allocate_envelope() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let sock = riod_test_socket("ok");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = conn.read(&mut buf).await.unwrap();
+            let req: serde_json::Value = serde_json::from_slice(&buf[..n]).unwrap();
+            assert_eq!(req["method"], "resources.allocate");
+            assert_eq!(req["params"]["client_id"], "test-client");
+            assert_eq!(req["params"]["gpus"], serde_json::json!([]));
+            let resp = serde_json::json!({
+                "jsonrpc": "2.0", "id": 1,
+                "result": {"success": true, "data": {
+                    "allocation": {"id": "alloc-0x42", "cgroup_path": "/sys/fs/cgroup/riod/alloc-0x42"},
+                    "message": "ok"
+                }}
+            });
+            conn.write_all(resp.to_string().as_bytes()).await.unwrap();
+            conn.write_all(b"\n").await.unwrap();
+            // conn drops here → EOF ends the client's read_to_string.
+        });
+
+        let client = RiodClient::new(sock.clone(), "test-client".to_string());
+        let cage = client.allocate(512, 2, 120).await.unwrap();
+        assert_eq!(cage.allocation_id, "alloc-0x42");
+        server.await.unwrap();
+        std::fs::remove_file(&sock).ok();
+    }
+
+    #[tokio::test]
+    async fn riod_client_surfaces_rejection() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let sock = riod_test_socket("err");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = conn.read(&mut buf).await.unwrap();
+            let _: serde_json::Value = serde_json::from_slice(&buf[..n]).unwrap();
+            let resp = serde_json::json!({
+                "jsonrpc": "2.0", "id": 1,
+                "result": {"success": false, "data": {"error": "allocation failed: insufficient RAM"}}
+            });
+            conn.write_all(resp.to_string().as_bytes()).await.unwrap();
+            conn.write_all(b"\n").await.unwrap();
+        });
+
+        let client = RiodClient::new(sock.clone(), "test-client".to_string());
+        let err = client.allocate(999_999, 1, 60).await.unwrap_err();
+        assert!(err.to_string().contains("insufficient RAM"), "got: {err}");
+        server.await.unwrap();
+        std::fs::remove_file(&sock).ok();
+    }
+
+    #[tokio::test]
+    async fn riod_client_rejects_allocation_without_cgroup_enforcement() {
+        // Daemon running without --cgroups returns cgroup_path: null — the
+        // client must release the grant and error so the caller can fall back.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let sock = riod_test_socket("nullcg");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+
+        let server = tokio::spawn(async move {
+            // Two calls expected: allocate (null cgroup_path) then release.
+            for expected_method in ["resources.allocate", "resources.release"] {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = conn.read(&mut buf).await.unwrap();
+                let req: serde_json::Value = serde_json::from_slice(&buf[..n]).unwrap();
+                assert_eq!(req["method"], expected_method);
+                let resp = serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1,
+                    "result": {"success": true, "data": {
+                        "allocation": {"id": "alloc-0x99", "cgroup_path": null}
+                    }}
+                });
+                conn.write_all(resp.to_string().as_bytes()).await.unwrap();
+                conn.write_all(b"\n").await.unwrap();
+            }
+        });
+
+        let client = RiodClient::new(sock.clone(), "test-client".to_string());
+        let err = client.allocate(512, 1, 60).await.unwrap_err();
+        assert!(err.to_string().contains("--cgroups"), "got: {err}");
+        server.await.unwrap();
+        std::fs::remove_file(&sock).ok();
     }
 
     #[test]
