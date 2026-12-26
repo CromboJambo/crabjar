@@ -196,10 +196,7 @@ impl StateStore {
             [],
         );
         let _ = db.execute("ALTER TABLE workers ADD COLUMN auth_token TEXT", []);
-        let _ = db.execute(
-            "ALTER TABLE workers ADD COLUMN token_expires_at TEXT",
-            [],
-        );
+        let _ = db.execute("ALTER TABLE workers ADD COLUMN token_expires_at TEXT", []);
 
         Ok(Self { db })
     }

@@ -97,6 +97,49 @@ impl PacingLimits {
     }
 }
 
+/// Strip fenced code blocks and inline code spans from post text (pi-swarm
+/// parity, spec §2.2): a `@name` inside a snippet never wakes anyone.
+///
+/// Mirrors pi-swarm's `mentions.ts`: fenced ``` blocks are removed whole
+/// (an unclosed fence eats to end of text), then single-backtick inline spans
+/// per line. Unmatched backticks are kept as literal text.
+fn strip_code(text: &str) -> String {
+    // Pass 1: fenced blocks — pair up ``` occurrences in order; a trailing
+    // unclosed fence consumes the rest (pi-swarm's `(```|$)` alternative).
+    let mut unfenced = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("```") {
+        unfenced.push_str(&rest[..start]);
+        match rest[start + 3..].find("```") {
+            Some(end) => rest = &rest[start + 6 + end..],
+            None => return unfenced, // unclosed fence: everything after is code
+        }
+    }
+    unfenced.push_str(rest); // no more fences: the remainder is prose
+
+    // Pass 2: inline spans — pair up single backticks within each line.
+    let mut out = String::with_capacity(unfenced.len());
+    for line in unfenced.split_inclusive('\n') {
+        let mut rest = line;
+        loop {
+            let Some(start) = rest.find('`') else {
+                out.push_str(rest);
+                break;
+            };
+            out.push_str(&rest[..start]);
+            match rest[start + 1..].find('`') {
+                Some(end) => rest = &rest[start + 2 + end..],
+                // Unmatched backtick: keep it and the (backtick-free) remainder.
+                None => {
+                    out.push_str(&rest[start..]);
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Parse `@mention` tokens from post text.
 ///
 /// A mention is `@` followed by `[A-Za-z0-9_-]+`, where the `@` sits at the
@@ -104,10 +147,14 @@ impl PacingLimits {
 /// mention. Trailing sentence punctuation (`.,;:!?)`) is stripped from tokens
 /// first, so `@bob,` and `(@bob)` still resolve. Duplicates are removed, first
 /// occurrence wins.
+///
+/// Code is ignored before parsing (pi-swarm parity, spec §2.2): mentions inside
+/// fenced or inline code never wake anyone — see [`strip_code`].
 #[must_use]
 pub fn parse_mentions(text: &str) -> Vec<String> {
+    let prose = strip_code(text);
     let mut out: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
+    for word in prose.split_whitespace() {
         let Some(rest) = word.strip_prefix('@') else {
             continue;
         };
@@ -378,3 +425,7 @@ impl<'a> BoardRouter<'a> {
 #[cfg(test)]
 #[path = "board_router_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "board_code_strip_tests.rs"]
+mod code_strip_tests;
