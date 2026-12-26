@@ -8,6 +8,7 @@ use std::path::Path;
 // Submodules split by entity type (500 LoC rule)
 pub mod artifacts;
 pub mod board;
+pub mod board_cursors;
 pub mod decisions;
 pub mod deployments;
 pub mod goals;
@@ -150,7 +151,17 @@ impl StateStore {
                 thread_id TEXT,                  -- optional reply-in-thread routing
                 status TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'signed_off' | 'stalled'
             );
-            CREATE INDEX IF NOT EXISTS idx_board_swarm ON board_messages(swarm_id, timestamp);",
+            CREATE INDEX IF NOT EXISTS idx_board_swarm ON board_messages(swarm_id, timestamp);
+
+            -- Swarm board read cursors (SWARM-BOARD-SPEC Phase D.1): per-member
+            -- high-water mark over board_messages.rowid (exposed as BoardMessage.seq).
+            CREATE TABLE IF NOT EXISTS board_cursors (
+                swarm_id TEXT NOT NULL,
+                member TEXT NOT NULL,
+                last_seq INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,         -- RFC3339
+                PRIMARY KEY (swarm_id, member)
+            );",
         )?;
 
         // Migration: add resources_json column to existing tasks tables (idempotent)

@@ -316,6 +316,14 @@ pub fn routes(conductor: ConductorState) -> Router {
             get(board::wait_for_wake_handler),
         )
         .route(
+            "/swarm/unread/{swarm_id}/{member}",
+            get(board::unread_handler),
+        )
+        .route(
+            "/swarm/read/{swarm_id}/{member}",
+            post(board::mark_read_handler),
+        )
+        .route(
             "/swarm/stall-check/{swarm_id}",
             post(board::stall_check_handler),
         )

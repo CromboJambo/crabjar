@@ -393,6 +393,34 @@ impl<'a> BoardRouter<'a> {
         }
     }
 
+    /// Messages addressed to `member` that they have not read yet (Phase D.1).
+    ///
+    /// pi-swarm parity: unread = posts addressed to a member after its
+    /// persistent read cursor. Crabjar has no explicit recipient list (§2.2),
+    /// so "addressed" means the post text @mentions the member — broadcasts
+    /// and mentions of others are wake candidates, not unread mail. The
+    /// cursor is per (swarm, member) and survives restarts.
+    pub fn unread_for(
+        &self,
+        swarm_id: &str,
+        member: &str,
+    ) -> Result<Vec<BoardMessage>, BoardError> {
+        let cursor = self.store.board_cursor(swarm_id, member)?;
+        let fresh = self.store.messages_since(swarm_id, cursor)?;
+        Ok(fresh
+            .into_iter()
+            .filter(|m| parse_mentions(&m.message).iter().any(|name| name == member))
+            .collect())
+    }
+
+    /// Ack everything currently on the board for `member` (pi-swarm `markRead`
+    /// at the latest seq). Returns the new cursor.
+    pub fn mark_read(&self, swarm_id: &str, member: &str) -> Result<i64, BoardError> {
+        let through = self.store.swarm_max_seq(swarm_id)?;
+        self.store.mark_board_read(swarm_id, member, through)?;
+        Ok(through)
+    }
+
     /// Infer whether `msg` should wake `member` (content-addressed routing).
     fn wake_eligibility(
         &self,
@@ -429,3 +457,7 @@ mod tests;
 #[cfg(test)]
 #[path = "board_code_strip_tests.rs"]
 mod code_strip_tests;
+
+#[cfg(test)]
+#[path = "board_cursors_tests.rs"]
+mod cursors_tests;

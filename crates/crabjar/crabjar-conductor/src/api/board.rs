@@ -295,6 +295,66 @@ pub async fn finish_swarm_handler(
     }
 }
 
+/// `GET /swarm/unread/{swarm_id}/{member}` — messages addressed to a member
+/// that they have not read yet (Phase D.1, pi-swarm unread parity).
+///
+/// "Addressed" = the post text @mentions the member (crabjar has no explicit
+/// recipient list, spec §2.2). The read cursor is persistent per (swarm,
+/// member): it survives conductor restarts and member restarts.
+pub async fn unread_handler(
+    State(conductor): State<ConductorState>,
+    Path((swarm_id, member)): Path<(String, String)>,
+) -> Json<serde_json::Value> {
+    let (swarm_for_task, member_for_task) = (swarm_id.clone(), member.clone());
+
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        let router = crate::board_router::BoardRouter::new(c.store());
+        router.unread_for(&swarm_for_task, &member_for_task)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(messages)) => Json(json!({
+            "status": "ok",
+            "swarm_id": swarm_id,
+            "member": member,
+            "messages": messages,
+            "count": messages.len(),
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("board unread join error: {e}")),
+    }
+}
+
+/// `POST /swarm/read/{swarm_id}/{member}` — ack everything currently on the
+/// board for a member (pi-swarm `markRead` at the latest seq). Returns the
+/// new cursor; subsequent unread reads start after it.
+pub async fn mark_read_handler(
+    State(conductor): State<ConductorState>,
+    Path((swarm_id, member)): Path<(String, String)>,
+) -> Json<serde_json::Value> {
+    let (swarm_for_task, member_for_task) = (swarm_id.clone(), member.clone());
+
+    let result = tokio::task::spawn_blocking(move || {
+        let c = conductor.blocking_lock();
+        let router = crate::board_router::BoardRouter::new(c.store());
+        router.mark_read(&swarm_for_task, &member_for_task)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(cursor)) => Json(json!({
+            "status": "ok",
+            "swarm_id": swarm_id,
+            "member": member,
+            "cursor": cursor,
+        })),
+        Ok(Err(e)) => error_json(e.to_string()),
+        Err(e) => error_json(format!("board read-ack join error: {e}")),
+    }
+}
+
 /// `POST /swarm/signoff/{swarm_id}` — verifier signs off the run (spec §4.4).
 ///
 /// Marks the referenced board message `signed_off`. The store enforces the

@@ -97,9 +97,13 @@ pub struct BoardMessage {
     pub timestamp: String,
     pub thread_id: Option<String>,
     pub status: BoardMessageStatus,
+    /// Monotonic insertion sequence (`board_messages.rowid`), exposed as the
+    /// read-cursor key (Phase D.1). Per-table, not per-swarm — filtered per
+    /// swarm at query time, so gaps between swarms are fine.
+    pub seq: i64,
 }
 
-fn row_to_board_message(row: &Row<'_>) -> rusqlite::Result<BoardMessage> {
+pub(super) fn row_to_board_message(row: &Row<'_>) -> rusqlite::Result<BoardMessage> {
     let thread_id: Option<String> = row.get(6)?;
 
     Ok(BoardMessage {
@@ -111,6 +115,7 @@ fn row_to_board_message(row: &Row<'_>) -> rusqlite::Result<BoardMessage> {
         timestamp: row.get(5)?,
         thread_id,
         status: BoardMessageStatus::from_str(&row.get::<_, String>(7)?),
+        seq: row.get(8)?,
     })
 }
 
@@ -133,7 +138,7 @@ impl StateStore {
             });
         }
 
-        let msg = BoardMessage {
+        let mut msg = BoardMessage {
             id: Uuid::new_v4().to_string(),
             swarm_id: swarm_id.to_string(),
             role,
@@ -142,6 +147,7 @@ impl StateStore {
             timestamp: Utc::now().to_rfc3339(),
             thread_id: thread_id.map(String::from),
             status: BoardMessageStatus::Active,
+            seq: 0,
         };
 
         self.db.execute(
@@ -158,6 +164,7 @@ impl StateStore {
             ],
         )?;
 
+        msg.seq = self.db.last_insert_rowid();
         Ok(msg)
     }
 
@@ -168,7 +175,7 @@ impl StateStore {
         limit: usize,
     ) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
         )?;
         let rows = stmt.query_map(params![swarm_id, limit], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
@@ -179,7 +186,7 @@ impl StateStore {
     pub fn swarm_wait(&self, swarm_id: &str) -> Result<Option<BoardMessage>, BoardError> {
         self.db
             .query_row(
-                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
+                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
                 params![swarm_id],
                 row_to_board_message,
             )
@@ -237,7 +244,7 @@ impl StateStore {
         thread_id: &str,
     ) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? AND thread_id = ? ORDER BY timestamp ASC, rowid ASC",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? AND thread_id = ? ORDER BY timestamp ASC, rowid ASC",
         )?;
         let rows = stmt.query_map(params![swarm_id, thread_id], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
@@ -255,7 +262,7 @@ impl StateStore {
     /// All messages for a swarm, oldest first (stall monitor scans).
     pub fn all_messages(&self, swarm_id: &str) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status FROM board_messages WHERE swarm_id = ? ORDER BY timestamp ASC, rowid ASC",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? ORDER BY timestamp ASC, rowid ASC",
         )?;
         let rows = stmt.query_map(params![swarm_id], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
