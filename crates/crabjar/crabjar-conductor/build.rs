@@ -20,8 +20,7 @@ fn main() {
         },
         None => "unknown".to_string(),
     };
-    let date =
-        run("date", &["-u", "+%Y-%m-%dT%H:%M:%SZ"]).unwrap_or_else(|| "unknown".to_string());
+    let date = run("date", &["-u", "+%Y-%m-%dT%H:%M:%SZ"]).unwrap_or_else(|| "unknown".to_string());
 
     println!("cargo:rustc-env=CRABJAR_GIT_SHA={sha}");
     println!("cargo:rustc-env=CRABJAR_BUILD_DATE={date}");
