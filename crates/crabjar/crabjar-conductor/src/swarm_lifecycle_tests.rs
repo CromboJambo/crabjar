@@ -303,3 +303,90 @@ fn e2e_full_swarm_lifecycle() {
             .all(|t| t.status == crate::state_store::TaskStatus::Completed)
     );
 }
+
+#[test]
+fn board_silence_with_waiters_flags_fresh_worker_and_self_heals() {
+    let (store, _dir) = test_store();
+    let goal = store.create_goal("silent run".to_string()).unwrap();
+    let wid = setup_member(&store, &goal.id, "worker-1");
+    store.heartbeat(&wid).unwrap(); // heartbeat fresh — signal 1 passes
+
+    // worker-1 posts once; the coordinator's latest post @mentions worker-1.
+    store
+        .post_message(&goal.id, BoardRole::Worker, "worker-1", "starting", None)
+        .unwrap();
+    store
+        .post_message(
+            &goal.id,
+            BoardRole::Coordinator,
+            "coord",
+            "@worker-1 blocked on your output",
+            None,
+        )
+        .unwrap();
+
+    let monitor = SwarmMonitor::new(&store);
+
+    // silent_secs=0 → any post age qualifies; waiters present → BoardSilent.
+    let cfg = StallConfig {
+        silent_secs: 0,
+        ..Default::default()
+    };
+    let report = monitor.check_stalls_with_config(&goal.id, &cfg).unwrap();
+    assert_eq!(report.stalled.len(), 1);
+    assert_eq!(report.stalled[0].worker_id, wid);
+    assert_eq!(report.stalled[0].reason, StallReason::BoardSilent);
+    assert_eq!(report.stalled[0].waiters, vec!["coord".to_string()]);
+
+    // The flag lands on worker-1's latest board message.
+    let msgs = store.all_messages(&goal.id).unwrap();
+    let w1_latest = msgs
+        .iter()
+        .rev()
+        .find(|m| m.sender_id == "worker-1")
+        .unwrap();
+    assert_eq!(w1_latest.status, BoardMessageStatus::Stalled);
+
+    // Self-healing: silent_secs=MAX turns signal 2 off → flag cleared, resumed.
+    let cfg2 = StallConfig {
+        silent_secs: u64::MAX,
+        ..Default::default()
+    };
+    let report2 = monitor.check_stalls_with_config(&goal.id, &cfg2).unwrap();
+    assert!(report2.stalled.is_empty());
+    assert_eq!(report2.resumed, vec!["worker-1".to_string()]);
+}
+
+#[test]
+fn rewake_reports_stale_unread_mentions_until_acked() {
+    let (store, _dir) = test_store();
+    let goal = store.create_goal("rewake run".to_string()).unwrap();
+    setup_member(&store, &goal.id, "worker-1");
+
+    store
+        .post_message(
+            &goal.id,
+            BoardRole::Coordinator,
+            "coord",
+            "@worker-1 please start",
+            None,
+        )
+        .unwrap();
+
+    let monitor = SwarmMonitor::new(&store);
+    // unread_stale_secs=0 → the mention is stale immediately.
+    let cfg = StallConfig {
+        unread_stale_secs: 0,
+        ..Default::default()
+    };
+    let report = monitor.check_stalls_with_config(&goal.id, &cfg).unwrap();
+    assert_eq!(report.rewake.len(), 1);
+    assert_eq!(report.rewake[0].member, "worker-1");
+    assert_eq!(report.rewake[0].stale_unread, 1);
+
+    // Ack clears it: the cursor advances past the mention.
+    let router = BoardRouter::new(&store);
+    router.mark_read(&goal.id, "worker-1").unwrap();
+    let report2 = monitor.check_stalls_with_config(&goal.id, &cfg).unwrap();
+    assert!(report2.rewake.is_empty());
+}

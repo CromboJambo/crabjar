@@ -49,10 +49,17 @@ pub struct WaitQuery {
     pub poll_ms: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct StallBody {
     #[serde(default)]
     pub max_age_secs: Option<u64>,
+    /// Board-silence window while others wait (pi-swarm `silentMs`, default 300).
+    #[serde(default)]
+    pub silent_secs: Option<u64>,
+    /// Unread-mention staleness window for rewake candidates (pi-swarm
+    /// `unreadMs`, default 60).
+    #[serde(default)]
+    pub unread_stale_secs: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,21 +232,31 @@ pub async fn wait_for_wake_handler(
 /// `POST /swarm/stall-check/{swarm_id}` — run one stall-detection pass.
 ///
 /// Flags stale members on the board (their latest message → `stalled`) and
-/// clears flags for members whose heartbeat resumed. Self-healing: safe to
-/// call repeatedly.
+/// clears flags for members whose heartbeat resumed. Two stall signals:
+/// heartbeat/snapshot freshness, and board silence while others wait
+/// (`silent_secs`). Also reports rewake candidates — senders with unread
+/// mentions older than `unread_stale_secs`. Self-healing: safe to call
+/// repeatedly.
 pub async fn stall_check_handler(
     State(conductor): State<ConductorState>,
     Path(swarm_id): Path<String>,
     body: Option<Json<StallBody>>,
 ) -> Json<serde_json::Value> {
-    let max_age_secs = body
-        .and_then(|b| b.0.max_age_secs)
-        .unwrap_or(DEFAULT_MAX_AGE_SECS);
+    let StallBody {
+        max_age_secs,
+        silent_secs,
+        unread_stale_secs,
+    } = body.map(|b| b.0).unwrap_or_default();
+    let cfg = crate::swarm_lifecycle::StallConfig {
+        max_age_secs: max_age_secs.unwrap_or(DEFAULT_MAX_AGE_SECS),
+        silent_secs: silent_secs.unwrap_or(300),
+        unread_stale_secs: unread_stale_secs.unwrap_or(60),
+    };
 
     let swarm_for_task = swarm_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let c = conductor.blocking_lock();
-        SwarmMonitor::new(c.store()).check_stalls(&swarm_for_task, max_age_secs)
+        SwarmMonitor::new(c.store()).check_stalls_with_config(&swarm_for_task, &cfg)
     })
     .await;
 
@@ -253,8 +270,14 @@ pub async fn stall_check_handler(
                 "name": s.name,
                 "age_secs": s.age_secs,
                 "reason": format!("{:?}", s.reason).to_lowercase(),
+                "waiters": s.waiters,
             })).collect::<Vec<_>>(),
             "resumed": report.resumed,
+            "rewake": report.rewake.iter().map(|r| json!({
+                "member": r.member,
+                "stale_unread": r.stale_unread,
+                "oldest_age_secs": r.oldest_age_secs,
+            })).collect::<Vec<_>>(),
         })),
         Ok(Err(e)) => error_json(e.to_string()),
         Err(e) => error_json(format!("stall check join error: {e}")),

@@ -277,6 +277,21 @@ impl StateStore {
         Ok(())
     }
 
+    /// Latest message per distinct sender on a swarm board (waiter detection,
+    /// Phase D.5 — pi-swarm `waitersFor` input). One row per sender.
+    pub fn latest_messages(&self, swarm_id: &str) -> Result<Vec<BoardMessage>, BoardError> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid \
+             FROM board_messages bm \
+             WHERE swarm_id = ? AND rowid = ( \
+               SELECT MAX(rowid) FROM board_messages \
+               WHERE swarm_id = bm.swarm_id AND sender_id = bm.sender_id) \
+             ORDER BY sender_id ASC",
+        )?;
+        let rows = stmt.query_map(params![swarm_id], row_to_board_message)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
+    }
+
     /// Pacing stats for one sender on a swarm board: total post count and the
     /// timestamp of their most recent post (pi-swarm `minPostGapS`/`maxPosts`,
     /// spec §2.2). The routing layer enforces the limits; this is the query.

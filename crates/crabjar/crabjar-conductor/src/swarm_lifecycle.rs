@@ -23,7 +23,33 @@ use chrono::Utc;
 use riod_client::RiodClient;
 use tracing::warn;
 
+use crate::board_router::BoardRouter;
 use crate::state_store::{BoardError, BoardMessage, BoardMessageStatus, BoardRole, StateStore};
+
+/// One stall-detection pass configuration (pi-swarm `MonitorRules` parity,
+/// spec §4.3 / Phase D.5). Defaults are pi-swarm's: 5min board silence, 60s
+/// unread-mention staleness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StallConfig {
+    /// Heartbeat / resource-snapshot freshness window (the original signal).
+    pub max_age_secs: u64,
+    /// Board silence while others wait flags a stall even with fresh
+    /// heartbeats (pi-swarm `silentMs`).
+    pub silent_secs: u64,
+    /// Unread mentions older than this make a member a rewake candidate
+    /// (pi-swarm `unreadMs`).
+    pub unread_stale_secs: u64,
+}
+
+impl Default for StallConfig {
+    fn default() -> Self {
+        Self {
+            max_age_secs: 300,
+            silent_secs: 300,
+            unread_stale_secs: 60,
+        }
+    }
+}
 
 /// Why a member was flagged stalled.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +60,10 @@ pub enum StallReason {
     HeartbeatStale,
     /// Heartbeat fresh but resource snapshot older than the window.
     SnapshotStale,
+    /// Heartbeats fresh, but no board post for `silent_secs` while other
+    /// members' latest posts @mention this one (pi-swarm board-silence signal,
+    /// Phase D.5): alive but stuck on the coordination layer.
+    BoardSilent,
 }
 
 /// A member flagged by the stall monitor.
@@ -41,9 +71,26 @@ pub enum StallReason {
 pub struct StalledMember {
     pub worker_id: String,
     pub name: String,
-    /// Age of the last heartbeat in seconds; `None` if never recorded.
+    /// Age of the triggering signal in seconds: heartbeat age for heartbeat
+    /// reasons, board-post silence for [`StallReason::BoardSilent`]. `None` if
+    /// never recorded (NoHeartbeat) or unmeasurable.
     pub age_secs: Option<i64>,
     pub reason: StallReason,
+    /// Members blocked on this one (their latest posts @mention it) — populated
+    /// for [`StallReason::BoardSilent`], empty otherwise.
+    pub waiters: Vec<String>,
+}
+
+/// A member whose unread mentions went stale — the conductor should retry the
+/// wake (pi-swarm `rewake`, Phase D.5). The monitor reports candidates; the
+/// conductor layer decides the wake mechanism (spec §2.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewakeTarget {
+    pub member: String,
+    /// Number of unread posts addressed to the member.
+    pub stale_unread: usize,
+    /// Age in seconds of the oldest stale unread post.
+    pub oldest_age_secs: i64,
 }
 
 /// Outcome of one stall-monitor pass.
@@ -57,6 +104,10 @@ pub struct StallReport {
     /// with a board post can be flagged, so only those appear here — `resumed`
     /// is a board-state event, not a membership one.
     pub resumed: Vec<String>,
+    /// Members with unread mentions older than the staleness window (rewake
+    /// candidates): scanned across board senders and assigned workers — a
+    /// member that never posted can still hold unread mentions (spec §2.3).
+    pub rewake: Vec<RewakeTarget>,
 }
 
 /// Outcome of a `swarm_finish` call.
@@ -105,14 +156,35 @@ impl<'a> SwarmMonitor<'a> {
         Self { store }
     }
 
-    /// One stall-detection pass over the swarm's assigned workers.
-    ///
-    /// Flags stale members (marks their latest board message `stalled`) and
-    /// clears flags for members whose heartbeat resumed (`mark_active`).
+    /// One stall-detection pass over the swarm's assigned workers, with the
+    /// original heartbeat-only config (compatibility wrapper).
     pub fn check_stalls(
         &self,
         swarm_id: &str,
         max_age_secs: u64,
+    ) -> Result<StallReport, BoardError> {
+        self.check_stalls_with_config(
+            swarm_id,
+            &StallConfig {
+                max_age_secs,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// One stall-detection pass with full configuration (Phase D.5).
+    ///
+    /// Two stall signals per assigned worker: heartbeat/snapshot freshness
+    /// (original), then board silence while others wait — a worker with fresh
+    /// heartbeats but no post for `silent_secs` whose mention appears in other
+    /// members' latest posts is stuck even if the process is alive. Flags are
+    /// self-healing: a pass where neither signal fires clears a previous flag.
+    /// After the worker loop, every board sender with unread mentions older
+    /// than `unread_stale_secs` is reported as a rewake candidate.
+    pub fn check_stalls_with_config(
+        &self,
+        swarm_id: &str,
+        cfg: &StallConfig,
     ) -> Result<StallReport, BoardError> {
         let tasks = self.store.list_tasks_for_goal(swarm_id)?;
         let mut member_ids: Vec<String> = Vec::new();
@@ -125,6 +197,7 @@ impl<'a> SwarmMonitor<'a> {
         }
 
         let messages = self.store.all_messages(swarm_id)?;
+        let router = BoardRouter::new(self.store);
         let mut report = StallReport {
             checked: member_ids.len(),
             ..Default::default()
@@ -134,35 +207,94 @@ impl<'a> SwarmMonitor<'a> {
             let Some(worker) = self.store.get_worker(wid)? else {
                 continue; // assigned to a deleted worker — nothing to monitor
             };
+            let latest = latest_member_message(&messages, wid, &worker.name);
 
-            match self.classify(&worker, max_age_secs) {
-                Some(reason) => {
-                    let age_secs = self
-                        .store
-                        .worker_last_heartbeat(wid)?
-                        .map(|hb| Utc::now().signed_duration_since(hb).num_seconds());
+            // Signal 1: heartbeat / snapshot freshness.
+            if let Some(reason) = self.classify(&worker, cfg.max_age_secs) {
+                let age_secs = self
+                    .store
+                    .worker_last_heartbeat(wid)?
+                    .map(|hb| Utc::now().signed_duration_since(hb).num_seconds());
+                report.stalled.push(StalledMember {
+                    worker_id: wid.clone(),
+                    name: worker.name.clone(),
+                    age_secs,
+                    reason,
+                    waiters: vec![],
+                });
+                // Flag on the board: latest message from this member → stalled.
+                if let Some(msg) = latest
+                    && msg.status != BoardMessageStatus::Stalled
+                {
+                    self.store.mark_stalled(&msg.id)?;
+                }
+                continue;
+            }
+
+            // Signal 2 (Phase D.5): board silence while others wait. Only
+            // measurable for members that have posted at least once; a member
+            // with no post history falls through to the rewake scan below.
+            let silent_age = latest.and_then(post_age_secs);
+            if silent_age
+                .is_some_and(|age| age >= i64::try_from(cfg.silent_secs).unwrap_or(i64::MAX))
+            {
+                // Waiters resolve against both identities a worker posts under.
+                let mut waiters = router.waiters_for(swarm_id, wid)?;
+                for w in router.waiters_for(swarm_id, &worker.name)? {
+                    if !waiters.contains(&w) {
+                        waiters.push(w);
+                    }
+                }
+                if !waiters.is_empty() {
                     report.stalled.push(StalledMember {
                         worker_id: wid.clone(),
                         name: worker.name.clone(),
-                        age_secs,
-                        reason,
+                        age_secs: silent_age,
+                        reason: StallReason::BoardSilent,
+                        waiters,
                     });
-                    // Flag on the board: latest message from this member → stalled.
-                    if let Some(msg) = latest_member_message(&messages, wid, &worker.name)
+                    if let Some(msg) = latest
                         && msg.status != BoardMessageStatus::Stalled
                     {
                         self.store.mark_stalled(&msg.id)?;
                     }
+                    continue;
                 }
-                None => {
-                    // Fresh: if a previous pass flagged them, clear the flag (wake resumed).
-                    if let Some(msg) = latest_member_message(&messages, wid, &worker.name)
-                        && msg.status == BoardMessageStatus::Stalled
-                    {
-                        self.store.mark_active(&msg.id)?;
-                        report.resumed.push(worker.name.clone());
-                    }
-                }
+            }
+
+            // Fresh on both signals: if a previous pass flagged them, clear the
+            // flag (wake resumed).
+            if let Some(msg) = latest
+                && msg.status == BoardMessageStatus::Stalled
+            {
+                self.store.mark_active(&msg.id)?;
+                report.resumed.push(worker.name.clone());
+            }
+        }
+
+        // Rewake scan: unread mentions gone stale. Candidates are board
+        // senders plus assigned workers (by id and name) — a member that has
+        // never posted can still hold unread mentions, and board members need
+        // not be fleet workers (spec §2.3). The conductor decides the wake.
+        let mut candidates: Vec<String> = self.store.distinct_senders(swarm_id)?;
+        for wid in &member_ids {
+            if !candidates.contains(wid) {
+                candidates.push(wid.clone());
+            }
+            if let Ok(Some(worker)) = self.store.get_worker(wid)
+                && !candidates.contains(&worker.name)
+            {
+                candidates.push(worker.name);
+            }
+        }
+        for sender in candidates {
+            let stale = router.stale_unread(swarm_id, &sender, cfg.unread_stale_secs)?;
+            if let Some(oldest) = stale.iter().filter_map(post_age_secs).max() {
+                report.rewake.push(RewakeTarget {
+                    member: sender,
+                    stale_unread: stale.len(),
+                    oldest_age_secs: oldest,
+                });
             }
         }
 
@@ -206,6 +338,18 @@ fn latest_member_message<'a>(
         .iter()
         .rev()
         .find(|m| m.sender_id == worker_id || m.sender_id == worker_name)
+}
+
+/// Age of a board post in seconds; `None` if the timestamp is unparseable
+/// (defensive — the store writes RFC3339).
+fn post_age_secs(msg: &BoardMessage) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(&msg.timestamp)
+        .ok()
+        .map(|ts| {
+            Utc::now()
+                .signed_duration_since(ts.with_timezone(&Utc))
+                .num_seconds()
+        })
 }
 
 /// End a swarm run after verifier sign-off (spec §4.4).

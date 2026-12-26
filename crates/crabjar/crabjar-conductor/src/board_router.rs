@@ -176,7 +176,7 @@ pub fn parse_mentions(text: &str) -> Vec<String> {
 
 /// Board wake router over a [`StateStore`].
 pub struct BoardRouter<'a> {
-    store: &'a StateStore,
+    pub(crate) store: &'a StateStore,
 }
 
 impl<'a> BoardRouter<'a> {
