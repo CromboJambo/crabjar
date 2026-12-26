@@ -2,7 +2,7 @@
 
 Status: Spec — shared message board + multi-agent coordination layer in crabjar-conductor
 Scope: New `board` module in crabjar-conductor; SQLite persistence for board messages; role-based coordination (coordinator / worker / verifier)
-Prerequisites: Phase 0-2 conductor complete (goal decomposition, task assignment, SQLite `StateStore`, structured handoffs); pi-swarm protocol extracted from README (Node.js reference, Apache-2.0)
+Prerequisites: Phase 0-2 conductor complete (goal decomposition, task assignment, SQLite `StateStore`, structured handoffs); pi-swarm protocol extracted from README (Node.js reference, Apache-2.0) and **verified against source** (`huggingface/pi-swarm@1159f9b`, §2.2)
 
 ## §0 Problem Statement
 
@@ -53,22 +53,41 @@ crabjar-conductor currently has goal decomposition, task assignment (`assign_tas
 | **worker** | Executes assigned task in isolated worktree, posts to board with @mention | `Task` + `TaskStatus::Assigned/Running` |
 | **verifier** | Checks worker work in detached checkout, signs off | `Task` + `TaskStatus::Completed` review |
 
-### 2.2 Board message schema (UNVERIFIED — confirm against pi-swarm src/)
+### 2.2 Board message schema — ✅ VERIFIED against pi-swarm source
 
-The README gives the protocol shape but not the exact wire format. pi-swarm is Node.js; the Rust reimplementation must define its own schema. Draft (to be confirmed):
+Verified against `huggingface/pi-swarm@1159f9b` (`src/types.ts`, `src/board/store.ts`, `src/board/mentions.ts`, `src/policy.ts`). The README-derived draft that previously lived here was wrong on nearly every field; the actual wire format is a JSONL append to `.pi/swarms/<run-id>/board.jsonl` (the controller is the only writer; members reach the board through a socket server):
 
-```json
-{
-  "run_id": "run-abc123",
-  "member": "worker-1",
-  "role": "worker",
-  "post": "message text (≤ 4000 chars)",
-  "mention": "@worker-2",
-  "timestamp": "2026-12-19T21:00:00Z"
+```ts
+interface BoardEntry {
+  seq: number;                          // monotonic per-run sequence, from 1
+  ts: number;                           // epoch millis (Date.now)
+  from: MemberId | "system" | "user";
+  to: MemberId[];                       // explicit recipients (@ stripped, roster-validated at post time)
+  kind: PostKind;                       // "brief" | "result" | "message" | "system" | "alert"
+  text: string;                         // trimmed
+  ref?: number;                         // seq this post answers/refers to (thread chain)
+  wake?: MemberId[];                    // present only when wake rules reach beyond `to`
 }
 ```
 
-Board limits from pi-swarm README: `maxLen` 4000 chars, `minPostGapS` 5, `maxPosts` 40. Settings: `maxActiveTurns`, `budgetUsd`, `timeLimitMinutes`, `warnMinutes`, `finalMinutes`, `keepGoing`.
+No `run_id` field (per-run file), no role on entries (roles live in `plan.json`/`members.json`), threading is a `ref` chain rather than a thread id, timestamps are epoch millis. The Rust schema (§3) diverges from this by design — the spec mandates a Rust-defined SQLite schema — but the deltas below are the ones that carry behavioral weight.
+
+Board limits (verified in `policy.ts` / `store.ts::checkRules`): `maxLen` measured on **trimmed** text, `minPostGapS` per member since their last post, `maxPosts` per member per run — and gap/budget **exclude `brief` posts** (controller briefs/alerts are not pacing-checked). Settings: `maxActiveTurns`, `budgetUsd`, `timeLimitMinutes`, `warnMinutes`, `finalMinutes`, `keepGoing`.
+
+#### Verified divergences (pi-swarm vs crabjar conductor)
+
+| Aspect | pi-swarm (verified) | crabjar conductor | Verdict |
+|--------|--------------------|-------------------|---------|
+| Storage | JSONL append, per-run dir | SQLite `board_messages`, append-only | By design (§3) |
+| Threading | `ref` seq chain; root resolved through reply-of-reply links (`threadRoot`) | `thread_id` column + rowid order | Divergent mechanism, same class |
+| Thread wake | When `wake:["thread"]`: **everyone** in the ref-chain thread | Sender of the most recent *other* message in the thread | Narrower — §2.3 |
+| Recipients | Explicit `to[]` validated against roster + parsed mentions | Mentions only (no recipient field) | Gap — no explicit addressing without @text |
+| Wake modes | Board-level **additive** config `wake: WakeOn[]` (default mention-only; `thread`/`channel` *add* wakers on top of mentions) | Per-post exclusive `WakeMode` parameter | Divergent — explicit-over-implicit (§1.6), but pi-swarm modes compose |
+| Mention parsing | Fenced + inline code stripped first; **roster-only** (`@unknown` never wakes); `[a-z][\w-]*` after a non-word/`@`/`.`/`/`/`-` char; case-insensitive roster match | Whitespace-delimited tokens, trailing punctuation stripped; unresolved names still yield a wake target | Open resolution is intentional (board members need not be fleet workers); code-block stripping is not implemented — a `@name` inside a snippet wakes in crabjar but not in pi-swarm |
+| Pacing | maxLen/gap/budget per member, briefs exempt | Routing-layer pacing, system records unpaced via raw store path | Equivalent |
+| Read model | **Persistent per-member cursors** + unread tracking; posting does not advance the author's cursor; monitor retries wakes for parked members with stale unread mentions (`rewake`) | Stateless long-poll (`wait_for_wake` polls new posts in-memory) | Gap — no persistent cursor/unread (Phase D candidate, §5) |
+| Monitor signals | Board silence >5min **while others wait on the member** (`waitersFor`), ≥3 identical failing tool calls, unread mention >2min; at most one alert per stable blocker key; whole-swarm idle stall attributed to coordinator | Heartbeat/snapshot freshness (`WorkerResources::is_fresh`), self-healing flag/clear | Different signal sources — riod-integrated vs board-activity-based; "repeated failing call" and "who waits on whom" have no crabjar counterpart |
+| `monitor` member | Special roster member woken **only** when explicitly addressed in `to` | Not modeled | Gap (minor) |
 
 ### 2.3 Wake routing modes — ✅ implemented (`board_router.rs`)
 
@@ -96,7 +115,7 @@ CREATE TABLE IF NOT EXISTS board_messages (
 CREATE INDEX IF NOT EXISTS idx_board_swarm ON board_messages(swarm_id, timestamp);
 ```
 
-Naming diverges from the §2.2 draft by design (the spec mandates a Rust-defined schema): `run_id` → `swarm_id` (matches conductor's swarm terminology), `member` → `sender_id`, `post` → `message`. Two fields beyond the draft: `thread_id` (thread-mode wake routing, §2.3) and `status` (stall detection + verifier sign-off lifecycle, §4.3/§4.4). The draft's `mention` column is deferred to Phase B — mention wakes will either add the column or derive from message text at the routing layer.
+Naming diverges from the pi-swarm wire format (§2.2) by design (the spec mandates a Rust-defined schema): `from` → `sender_id`, `text` → `message`, epoch-millis `ts` → RFC3339 `timestamp`. Four fields beyond pi-swarm: `swarm_id` (run scoping in one shared SQLite db instead of per-run files), `role` (denormalized onto the message; pi-swarm keeps roles in `plan.json`/`members.json`), `thread_id` (reply-in-thread routing; pi-swarm threads via `ref` seq chains, §2.2 divergences), and `status` (stall detection + verifier sign-off lifecycle, §4.3/§4.4). The wire format's `to[]` recipient list is not modeled — mention wakes derive recipients from message text at the routing layer (§2.3, Phase B); an explicit recipient field remains a Phase D candidate.
 
 This is append-only (mirrors riod ledger philosophy); status transitions are the only mutations. The `swarm_id` is the FK key joining board messages to `Task` rows (a task's goal/run scope filters its board messages).
 
@@ -165,6 +184,16 @@ Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter
 2. ~~Implement `swarm_finish` lifecycle (verifier sign-off → resource release via riod).~~ Done (purpose-tag convention `swarm:<run-id>`, fail-open release, terminal board record).
 3. ~~E2E test: full swarm run end-to-end~~ In-process E2E done (`e2e_full_swarm_lifecycle`: decompose → assign → board → wakes → mid-run stall → wake recovery → sign-off → finish). **Socket-level E2E done** (`tests/swarm_e2e.rs`: mock riod daemon over a real unix socket — `swarm_finish` discovers and releases exactly the run-tagged allocations, server-side release recording confirms; fail-open path covered). **ftw3 real-daemon interop validated (§6.3):** a RAM-only `swarm:<run-id>` allocation was created, listed, and released against ftw3's live riod with baseline workloads preserved. This surfaced a release-ownership bug — conductor released with a single caller `client_id` while riod enforces `allocation.client_id == client_id` — fixed to release each allocation under its recorded owner (§4.4); the socket E2E mock now enforces ownership so the regression cannot recur.
 
+### Phase D: parity gaps from wire-format verification — PROPOSED (not started)
+
+Surfaced by verifying §2.2 against pi-swarm source. Ordered by agent-value, not effort:
+
+1. **Persistent read cursors + unread tracking.** pi-swarm keeps a per-member cursor (`board.jsonl` seq) and an unread set; posting never advances the author's own cursor, and the monitor retries wakes for parked members whose mentions went unread >60s (`rewake`). Crabjar's `wait_for_wake` is stateless — a member that restarts loses its place, and the HTTP board read has no since-cursor semantics (`GET /swarm/board/{swarm_id}` takes only `limit`, most-recent-first). Candidate: `board_cursors(swarm_id, member, last_seq)` table + `unread_for(swarm_id, member)` store op + a `since` param on the board read.
+2. **Code-block-aware mention parsing.** pi-swarm strips fenced and inline code before parsing mentions so `@pytest.fixture` in a snippet never wakes anyone. Crabjar's `parse_mentions` parses any whitespace-delimited `@token`. Candidate: strip ``` fences and `` spans in `parse_mentions` (cheap, testable, no schema change).
+3. **Explicit recipients (`to[]`).** pi-swarm posts carry a validated recipient list separate from text mentions. Crabjar can only address via @text. Candidate: optional `recipients` JSON column or a `board_recipients` side table; routing wakes the union of explicit + parsed mentions (pi-swarm semantics).
+4. **Whole-thread wake.** pi-swarm's thread mode wakes everyone in the resolved ref-chain thread, not just the previous sender. Crabjar's `WakeMode::Thread` is narrower. Candidate: extend `route_thread` to all distinct senders in `thread_messages`.
+5. **Board-activity stall signals.** pi-swarm's monitor stalls on board silence *while others wait* (`waitersFor`) and on ≥3 identical failing tool calls; crabjar's monitor uses riod heartbeat/snapshot freshness only. The two are complementary — candidate: add a `waiters_for(member)` query over the board as an additional stall signal in `SwarmMonitor::check_stalls`.
+
 ## §6 Testing strategy
 
 ### 6.1 Unit tests
@@ -192,7 +221,7 @@ Pacing (`minPostGapS`/`maxPosts`) is enforced at the routing layer (`BoardRouter
 
 ## §7 Open questions
 
-1. **Wire format (UNVERIFIED):** pi-swarm is Node.js; exact message schema needs source inspection (`pi-swarm/src/`). The README gives protocol shape but not wire details. The Rust reimplementation must define its own schema and confirm against pi-swarm source. → Mark as UNVERIFIED; do not invent wire fields.
+1. ~~**Wire format (UNVERIFIED):**~~ **RESOLVED 2026-12-25** — verified against `huggingface/pi-swarm@1159f9b` source (`src/types.ts`, `src/board/store.ts`, `src/board/mentions.ts`, `src/policy.ts`). Actual wire format recorded in §2.2 with a verified divergence table; parity gaps queued as Phase D candidates (§5). The Rust schema (§3) stands as designed — the README-derived draft it replaced was wrong, but no crabjar code depended on the draft's fields.
 
 2. **Board persistence scope:** Does the board persist per-machine or fleet-wide? Current design: per-`run_id`, per-machine SQLite. Fleet-wide board would require a conductor-side aggregation (see riod fleet spec).
 
@@ -209,7 +238,7 @@ pi-swarm (Node.js, Apache-2.0) protocol details extracted from README:
 - Stall monitor flags stalled members.
 - `swarm_finish` ends run after verifier sign-off.
 
-This spec reimplements the protocol in Rust inside crabjar-conductor for fleet use. The wire format is UNVERIFIED against pi-swarm source; confirm before implementing.
+This spec reimplements the protocol in Rust inside crabjar-conductor for fleet use. The wire format is **verified** against pi-swarm source (`huggingface/pi-swarm@1159f9b`, 2026-12-25) — see §2.2 for the actual schema and the divergence table; remaining parity gaps are Phase D candidates (§5).
 
 ## Appendix B: Relationship to riod
 
