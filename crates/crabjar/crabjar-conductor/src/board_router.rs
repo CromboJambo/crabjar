@@ -18,14 +18,11 @@
 //!   mentioned member (pi-swarm default). Mentions resolve against registered
 //!   workers by name; unresolved names still yield a wake target (board members
 //!   need not be fleet workers).
-//! - [`WakeMode::Thread`] — reply-in-thread: wake the sender of the most recent
-//!   *other* message in the same thread.
+//! - [`WakeMode::Thread`] — whole-thread wake (Phase D.4): every distinct
+//!   *other* sender in the same thread.
 //! - [`WakeMode::Channel`] — broadcast: wake every distinct sender on the board
 //!   for this swarm except the poster. Membership bootstraps from board history
 //!   (no membership table in Phase B).
-
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
@@ -34,9 +31,10 @@ use crate::state_store::{BoardError, BoardMessage, BoardRole, StateStore};
 /// How a board post resolves to wake targets (spec §2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WakeMode {
-    /// Route to `@mentioned` members parsed from the post text.
+    /// Route to `@mentioned` members parsed from the post text, plus explicit
+    /// recipients (`to[]`, Phase D.3).
     Mention,
-    /// Route to the sender of the parent post in the same thread.
+    /// Whole-thread wake (Phase D.4): every distinct other sender in the thread.
     Thread,
     /// Broadcast to all members who have posted to this swarm.
     Channel,
@@ -174,6 +172,19 @@ pub fn parse_mentions(text: &str) -> Vec<String> {
     out
 }
 
+/// Names a post is addressed to: parsed @mentions plus explicit recipients
+/// (pi-swarm `to[]`, Phase D.3), deduplicated, mentions first. Code is already
+/// stripped by [`parse_mentions`].
+pub(crate) fn addressed_names(msg: &BoardMessage) -> Vec<String> {
+    let mut out = parse_mentions(&msg.message);
+    for name in &msg.recipients {
+        if !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
 /// Board wake router over a [`StateStore`].
 pub struct BoardRouter<'a> {
     pub(crate) store: &'a StateStore,
@@ -232,6 +243,32 @@ impl<'a> BoardRouter<'a> {
         })
     }
 
+    /// [`post_and_route`](Self::post_and_route) with explicit recipients
+    /// (pi-swarm `to[]`, Phase D.3) and default pacing limits.
+    // 8 args: the routing call is positional by nature; repo precedent for
+    // this pedantic lint is per-function allow (guard/concierge.rs).
+    #[allow(clippy::too_many_arguments)]
+    pub fn post_and_route_to(
+        &self,
+        swarm_id: &str,
+        role: BoardRole,
+        sender_id: &str,
+        message: &str,
+        recipients: &[String],
+        thread_id: Option<&str>,
+        mode: WakeMode,
+    ) -> Result<RoutedPost, BoardError> {
+        self.check_pacing(swarm_id, sender_id, &PacingLimits::default())?;
+        let msg = self.store.post_message_with_recipients(
+            swarm_id, role, sender_id, message, recipients, thread_id,
+        )?;
+        let wakes = self.route(&msg, mode)?;
+        Ok(RoutedPost {
+            message: msg,
+            wakes,
+        })
+    }
+
     /// Reject posts violating the sender's gap or budget (pi-swarm
     /// `minPostGapS`/`maxPosts`). Per-sender, per-swarm.
     fn check_pacing(
@@ -261,16 +298,29 @@ impl<'a> BoardRouter<'a> {
     }
 
     /// Resolve wake targets for an already-posted message under the given mode.
+    ///
+    /// Explicit recipients (pi-swarm `to[]`, Phase D.3) are orthogonal to wake
+    /// rules: they join the mode's target set in every mode, deduplicated.
     pub fn route(&self, msg: &BoardMessage, mode: WakeMode) -> Result<Vec<WakeTarget>, BoardError> {
-        match mode {
+        let mut wakes = match mode {
             WakeMode::Mention => self.route_mention(msg),
             WakeMode::Thread => self.route_thread(msg),
             WakeMode::Channel => self.route_channel(msg),
+        }?;
+        for name in addressed_names(msg) {
+            if !wakes.iter().any(|w| w.member == name) {
+                wakes.push(WakeTarget {
+                    worker_id: self.resolve_worker(&name),
+                    member: name,
+                    mode,
+                });
+            }
         }
+        Ok(wakes)
     }
 
     fn route_mention(&self, msg: &BoardMessage) -> Result<Vec<WakeTarget>, BoardError> {
-        parse_mentions(&msg.message)
+        addressed_names(msg)
             .into_iter()
             .map(|name| {
                 Ok(WakeTarget {
@@ -287,17 +337,25 @@ impl<'a> BoardRouter<'a> {
             return Ok(vec![]); // not a thread reply — nothing to wake
         };
         let thread = self.store.thread_messages(&msg.swarm_id, thread_id)?;
-        // Parent = most recent other message in the thread (oldest-first list).
-        let parent = thread.iter().rev().find(|m| m.id != msg.id);
-        Ok(parent
-            .map(|p| {
-                vec![WakeTarget {
-                    worker_id: self.resolve_worker(&p.sender_id),
-                    member: p.sender_id.clone(),
-                    mode: WakeMode::Thread,
-                }]
+        // Whole-thread wake (Phase D.4, pi-swarm parity): every distinct other
+        // sender in the thread, not just the most recent one.
+        let mut members: Vec<String> = Vec::new();
+        for m in thread
+            .iter()
+            .filter(|m| m.id != msg.id && m.sender_id != msg.sender_id)
+        {
+            if !members.contains(&m.sender_id) {
+                members.push(m.sender_id.clone());
+            }
+        }
+        Ok(members
+            .into_iter()
+            .map(|member| WakeTarget {
+                worker_id: self.resolve_worker(&member),
+                member,
+                mode: WakeMode::Thread,
             })
-            .unwrap_or_default())
+            .collect())
     }
 
     fn route_channel(&self, msg: &BoardMessage) -> Result<Vec<WakeTarget>, BoardError> {
@@ -317,7 +375,7 @@ impl<'a> BoardRouter<'a> {
     ///
     /// Tries worker id first, then worker name — board senders are stored as
     /// opaque strings and may be either.
-    fn resolve_worker(&self, id_or_name: &str) -> Option<String> {
+    pub(crate) fn resolve_worker(&self, id_or_name: &str) -> Option<String> {
         if let Ok(Some(w)) = self.store.get_worker(id_or_name) {
             return Some(w.id);
         }
@@ -326,127 +384,6 @@ impl<'a> BoardRouter<'a> {
             .ok()
             .flatten()
             .map(|w| w.id)
-    }
-
-    /// Block until a new board post wakes `member`, or `timeout` elapses.
-    ///
-    /// pi-swarm's board wait (spec §4.1): members poll for activity addressed
-    /// to them. Wake eligibility is inferred from content — stored messages
-    /// carry no routing mode:
-    /// - post mentions `@member` → mention wake;
-    /// - post is a thread reply whose parent sender is `member` → thread wake;
-    /// - post has neither mentions nor a thread (broadcast) and isn't the
-    ///   member's own → channel wake.
-    ///
-    /// Returns the first waking post (oldest first) with its full routing, or
-    /// `None` on timeout. Blocking: HTTP callers wrap in `spawn_blocking`
-    /// with a server-side timeout cap.
-    pub fn wait_for_wake(
-        &self,
-        swarm_id: &str,
-        member: &str,
-        timeout: Duration,
-        poll_interval: Duration,
-    ) -> Result<Option<RoutedPost>, BoardError> {
-        let deadline = Instant::now() + timeout;
-        let mut seen: HashSet<String> = self
-            .store
-            .all_messages(swarm_id)?
-            .into_iter()
-            .map(|m| m.id)
-            .collect();
-
-        loop {
-            // Materialize before mutating `seen` (filter borrows it).
-            let fresh: Vec<BoardMessage> = self
-                .store
-                .all_messages(swarm_id)?
-                .into_iter()
-                .filter(|m| !seen.contains(&m.id))
-                .collect();
-
-            for msg in fresh {
-                seen.insert(msg.id.clone());
-                if let Some(mode) = self.wake_eligibility(&msg, member)? {
-                    let mut wakes = self.route(&msg, mode)?;
-                    // Contract: `Some` implies the waiting member is in `wakes`.
-                    // Channel routing bootstraps membership from senders, so a
-                    // member waiting without having posted yet would be missing.
-                    if !wakes.iter().any(|w| w.member == member) {
-                        wakes.push(WakeTarget {
-                            worker_id: self.resolve_worker(member),
-                            member: member.to_string(),
-                            mode,
-                        });
-                    }
-                    return Ok(Some(RoutedPost {
-                        message: msg,
-                        wakes,
-                    }));
-                }
-            }
-
-            if Instant::now() >= deadline {
-                return Ok(None);
-            }
-            std::thread::sleep(poll_interval);
-        }
-    }
-
-    /// Messages addressed to `member` that they have not read yet (Phase D.1).
-    ///
-    /// pi-swarm parity: unread = posts addressed to a member after its
-    /// persistent read cursor. Crabjar has no explicit recipient list (§2.2),
-    /// so "addressed" means the post text @mentions the member — broadcasts
-    /// and mentions of others are wake candidates, not unread mail. The
-    /// cursor is per (swarm, member) and survives restarts.
-    pub fn unread_for(
-        &self,
-        swarm_id: &str,
-        member: &str,
-    ) -> Result<Vec<BoardMessage>, BoardError> {
-        let cursor = self.store.board_cursor(swarm_id, member)?;
-        let fresh = self.store.messages_since(swarm_id, cursor)?;
-        Ok(fresh
-            .into_iter()
-            .filter(|m| parse_mentions(&m.message).iter().any(|name| name == member))
-            .collect())
-    }
-
-    /// Ack everything currently on the board for `member` (pi-swarm `markRead`
-    /// at the latest seq). Returns the new cursor.
-    pub fn mark_read(&self, swarm_id: &str, member: &str) -> Result<i64, BoardError> {
-        let through = self.store.swarm_max_seq(swarm_id)?;
-        self.store.mark_board_read(swarm_id, member, through)?;
-        Ok(through)
-    }
-
-    /// Infer whether `msg` should wake `member` (content-addressed routing).
-    fn wake_eligibility(
-        &self,
-        msg: &BoardMessage,
-        member: &str,
-    ) -> Result<Option<WakeMode>, BoardError> {
-        let mentions = parse_mentions(&msg.message);
-        if mentions.iter().any(|m| m == member) {
-            return Ok(Some(WakeMode::Mention));
-        }
-        if !mentions.is_empty() {
-            return Ok(None); // addressed to other members — not this one's wake
-        }
-        if let Some(thread_id) = &msg.thread_id {
-            let thread = self.store.thread_messages(&msg.swarm_id, thread_id)?;
-            let parent = thread.iter().rev().find(|m| m.id != msg.id);
-            return Ok(match parent {
-                Some(p) if p.sender_id == member => Some(WakeMode::Thread),
-                _ => None,
-            });
-        }
-        // Broadcast: untargeted post by someone else wakes the member.
-        if msg.sender_id != member {
-            return Ok(Some(WakeMode::Channel));
-        }
-        Ok(None)
     }
 }
 
@@ -461,3 +398,7 @@ mod code_strip_tests;
 #[cfg(test)]
 #[path = "board_cursors_tests.rs"]
 mod cursors_tests;
+
+#[cfg(test)]
+#[path = "board_recipients_tests.rs"]
+mod recipients_tests;

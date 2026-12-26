@@ -97,6 +97,9 @@ pub struct BoardMessage {
     pub timestamp: String,
     pub thread_id: Option<String>,
     pub status: BoardMessageStatus,
+    /// Explicit recipients (pi-swarm `to[]`, Phase D.3) — addressed without
+    /// @mentioning in text. Empty when the post carries none.
+    pub recipients: Vec<String>,
     /// Monotonic insertion sequence (`board_messages.rowid`), exposed as the
     /// read-cursor key (Phase D.1). Per-table, not per-swarm — filtered per
     /// swarm at query time, so gaps between swarms are fine.
@@ -115,7 +118,11 @@ pub(super) fn row_to_board_message(row: &Row<'_>) -> rusqlite::Result<BoardMessa
         timestamp: row.get(5)?,
         thread_id,
         status: BoardMessageStatus::from_str(&row.get::<_, String>(7)?),
-        seq: row.get(8)?,
+        recipients: row
+            .get::<_, Option<String>>(8)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default(),
+        seq: row.get(9)?,
     })
 }
 
@@ -131,12 +138,32 @@ impl StateStore {
         message: &str,
         thread_id: Option<&str>,
     ) -> Result<BoardMessage, BoardError> {
+        self.post_message_with_recipients(swarm_id, role, sender_id, message, &[], thread_id)
+    }
+
+    /// Post a message with explicit recipients (pi-swarm `to[]`, Phase D.3):
+    /// addressed without @mentioning in text; stored as a JSON array column.
+    pub fn post_message_with_recipients(
+        &self,
+        swarm_id: &str,
+        role: BoardRole,
+        sender_id: &str,
+        message: &str,
+        recipients: &[String],
+        thread_id: Option<&str>,
+    ) -> Result<BoardMessage, BoardError> {
         if message.chars().count() > BOARD_MAX_POST_LEN {
             return Err(BoardError::MessageTooLong {
                 len: message.chars().count(),
                 max_len: BOARD_MAX_POST_LEN,
             });
         }
+
+        let recipients_json = if recipients.is_empty() {
+            None
+        } else {
+            serde_json::to_string(recipients).ok()
+        };
 
         let mut msg = BoardMessage {
             id: Uuid::new_v4().to_string(),
@@ -147,11 +174,12 @@ impl StateStore {
             timestamp: Utc::now().to_rfc3339(),
             thread_id: thread_id.map(String::from),
             status: BoardMessageStatus::Active,
+            recipients: recipients.to_vec(),
             seq: 0,
         };
 
         self.db.execute(
-            "INSERT INTO board_messages (id, swarm_id, role, sender_id, message, timestamp, thread_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO board_messages (id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 msg.id,
                 msg.swarm_id,
@@ -161,6 +189,7 @@ impl StateStore {
                 msg.timestamp,
                 msg.thread_id,
                 msg.status.as_str(),
+                recipients_json,
             ],
         )?;
 
@@ -175,7 +204,7 @@ impl StateStore {
         limit: usize,
     ) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients, rowid FROM board_messages WHERE swarm_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
         )?;
         let rows = stmt.query_map(params![swarm_id, limit], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
@@ -186,7 +215,7 @@ impl StateStore {
     pub fn swarm_wait(&self, swarm_id: &str) -> Result<Option<BoardMessage>, BoardError> {
         self.db
             .query_row(
-                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
+                "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients, rowid FROM board_messages WHERE swarm_id = ? AND role = 'verifier' AND status = 'signed_off' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
                 params![swarm_id],
                 row_to_board_message,
             )
@@ -244,7 +273,7 @@ impl StateStore {
         thread_id: &str,
     ) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? AND thread_id = ? ORDER BY timestamp ASC, rowid ASC",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients, rowid FROM board_messages WHERE swarm_id = ? AND thread_id = ? ORDER BY timestamp ASC, rowid ASC",
         )?;
         let rows = stmt.query_map(params![swarm_id, thread_id], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
@@ -262,7 +291,7 @@ impl StateStore {
     /// All messages for a swarm, oldest first (stall monitor scans).
     pub fn all_messages(&self, swarm_id: &str) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid FROM board_messages WHERE swarm_id = ? ORDER BY timestamp ASC, rowid ASC",
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients, rowid FROM board_messages WHERE swarm_id = ? ORDER BY timestamp ASC, rowid ASC",
         )?;
         let rows = stmt.query_map(params![swarm_id], row_to_board_message)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BoardError::Db)
@@ -281,7 +310,7 @@ impl StateStore {
     /// Phase D.5 — pi-swarm `waitersFor` input). One row per sender.
     pub fn latest_messages(&self, swarm_id: &str) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid \
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients, rowid \
              FROM board_messages bm \
              WHERE swarm_id = ? AND rowid = ( \
                SELECT MAX(rowid) FROM board_messages \

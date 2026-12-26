@@ -149,7 +149,8 @@ impl StateStore {
                 message TEXT NOT NULL,           -- ≤ 4000 chars (enforced at post site)
                 timestamp TEXT NOT NULL,         -- RFC3339
                 thread_id TEXT,                  -- optional reply-in-thread routing
-                status TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'signed_off' | 'stalled'
+                status TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'signed_off' | 'stalled'
+                recipients TEXT                  -- JSON array of explicit recipient names (Phase D.3, pi-swarm `to[]`); NULL = none
             );
             CREATE INDEX IF NOT EXISTS idx_board_swarm ON board_messages(swarm_id, timestamp);
 
@@ -163,6 +164,10 @@ impl StateStore {
                 PRIMARY KEY (swarm_id, member)
             );",
         )?;
+
+        // Migration: explicit recipients column for board messages (idempotent;
+        // joined CREATE TABLE after old DBs were created — Phase D.3).
+        let _ = db.execute("ALTER TABLE board_messages ADD COLUMN recipients TEXT", []);
 
         // Migration: add resources_json column to existing tasks tables (idempotent)
         let _ = db.execute(

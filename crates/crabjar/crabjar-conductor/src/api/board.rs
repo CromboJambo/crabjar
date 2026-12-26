@@ -30,6 +30,10 @@ pub struct PostBody {
     pub message: String,
     #[serde(default)]
     pub thread_id: Option<String>,
+    /// Explicit recipients (pi-swarm `to[]`, Phase D.3) — addressed without
+    /// @mentioning in text; they join the wake mode's target set.
+    #[serde(default)]
+    pub recipients: Option<Vec<String>>,
     /// "mention" (default) | "thread" | "channel".
     #[serde(default)]
     pub wake_mode: Option<String>,
@@ -115,6 +119,7 @@ pub async fn post_message_handler(
         sender_id,
         message,
         thread_id,
+        recipients,
         wake_mode,
     } = body.0;
 
@@ -128,11 +133,13 @@ pub async fn post_message_handler(
     let result = tokio::task::spawn_blocking(move || {
         let c = conductor.blocking_lock();
         let router = crate::board_router::BoardRouter::new(c.store());
-        router.post_and_route(
+        let recipients = recipients.unwrap_or_default();
+        router.post_and_route_to(
             &swarm_id,
             role,
             &sender_id,
             &message,
+            &recipients,
             thread_id.as_deref(),
             mode,
         )

@@ -59,7 +59,7 @@ impl StateStore {
         after_seq: i64,
     ) -> Result<Vec<BoardMessage>, BoardError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, rowid \
+            "SELECT id, swarm_id, role, sender_id, message, timestamp, thread_id, status, recipients, rowid \
              FROM board_messages WHERE swarm_id = ? AND rowid > ? ORDER BY rowid ASC",
         )?;
         let rows = stmt.query_map(
