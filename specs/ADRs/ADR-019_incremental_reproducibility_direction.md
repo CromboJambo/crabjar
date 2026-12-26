@@ -231,3 +231,84 @@ Verified: real sweep 5/5 clean in ~5s wall / 1s user (parallelism confirmed); de
 Scope: only ftw3 (4 policies) and jambo (3) have a live policies.toml; artix-box/lappy run the riod daemon without a policy file, sovnode has no riod.
 
 Verified: rendered output byte-identical to the live captures on both machines; drift and apply dry-run report `policies.toml match`; fleet sweep 5/5 clean (ftw3/jambo now 8 artifacts each). 24 unit tests.
+
+---
+
+## Phase 2 Increment — Fleet Distribution (2026-12-25)
+
+Phase 2 extended beyond jambo: every fleet machine can now *receive* hermetic artifacts; jambo remains the sole build node (RAM discipline against resident strata).
+
+### Shipped
+
+- **User-mode nix 2.36.1 on ftw3, lappy, artix-box (x86_64) + sovnode (aarch64)** — official hash-verified binary tarball, `--no-daemon --yes` single-user install, `/nix` pre-created and chowned to crombo, nix.conf = flakes + `max-jobs = 2`. sovnode via root@:8822 + `sudo -u crombo` (tailnet SSH requires interactive Tailscale auth; direct crombo@:22 unreachable).
+- **Distribution path**: `nix copy --to ssh://<alias>` from jambo. ssh-config aliases and custom ports resolve — system ssh does the connecting. Per-target PATH fix: symlink `nix` + `nix-store` from `~/.nix-profile/bin` into `/usr/local/bin`, because non-interactive shells never source `.bashrc` on Arch/Artix.
+- **GC durability**: nix 2.36 removed `nix-store --add-root` ("no operation specified"); roots are profile generations — `nix profile add <store-path>`, after which the closure's binaries appear in the profile `bin/`. Applied to every landed closure.
+
+### Verified
+
+| Artifact | Closure | Landed on | Root | Smoke from store |
+|---|---|---|---|---|
+| crabjar-worker 0.14.1 | 7 paths / 52 MiB NAR | ftw3 | ✓ profile | `--version` → 0.14.1 |
+| crabjar-conductor 0.14.1 | 7 paths / 60 MiB NAR | ftw3 | ✓ profile | startup stamp `version="0.14.1" git_sha="unknown"` (by design — no .git in sandbox) |
+| riod 0.1.1 | 7 paths / 59 MiB NAR | ftw3, lappy, artix-box | ✓ profile ×3 | `--version` → riod 0.1.1 on each |
+
+Mechanism proven on all four targets with a copy → readback → delete cycle (test closures cleaned up afterward). sovnode: nix installed + copy path verified; artifact rollout awaits aarch64 closures.
+
+### Pitfalls (encoded in the hermetic-rust-builds skill)
+
+1. **drv hash ≠ output hash** — build-log lines show `<hash>-pkg.drv`; stripping `.drv` yields a *different, invalid* store path. Always take the output from `readlink -f result` or `nix path-info .#pkg`.
+2. **`nix build` results are not roots** — the 2026-12-24 artifacts were eaten by the 392G→510M GC session because nothing registered them; hence this increment's rebuilds. Profile-add what you keep, or copy out before any GC.
+3. **Copied closures are unrooted on the target by default** — profile-add before treating a landed path as durable.
+
+### Scope boundary
+
+Store landing ≠ service cutover. Running dinit units still point at cargo-built binaries (real git SHA stamps); switching unit commands to store paths is a deliberate follow-up under the Phase 3 apply lane (never-restart model).
+
+### Next increments
+
+1. **sovnode aarch64 cross-build** (deferred from Phase 2: dep tree verified cross-clean — no aws-lc-rs, ring only; needs fenix target extension + cross-cc wiring), then artifact rollout to sovnode.
+2. **`/nix` subvol separation on targets** — jambo's @nix pattern (snapshot exclusion, GC independence) as per-machine hygiene follow-up.
+3. **Service cutover via labctl apply** — unit command → store path, per-machine decision.
+
+---
+
+## Phase 2 Increment — Fleet Hygiene & Service Cutover (2026-12-25)
+
+Follow-up to the fleet-distribution increment: `/nix` subvol separation + first service cutover through the render/apply lane. sovnode (systemd lane) awaits its aarch64 build; everything else landed and drift-clean.
+
+### Lane 2 — /nix subvol separation (btrfs targets)
+
+- **ftw3, lappy, artix-box**: `/nix` migrated from a plain directory on `@` to a dedicated `@nix` sibling subvolume (top-level mount → create → swap → fstab → copy → verify). Mounts are fstab-persistent (`subvol=/@nix,defaults,compress=zstd:1`, mirroring jambo's pattern); verified with `findmnt --verify` (no errors/warnings) and post-migration nix queries (store intact, profile bins resolve).
+- **sovnode**: ext4 root — not applicable; documented skip.
+- Old store copies kept as `/nix.old` (~520–540 MiB per machine) as a safety net; deletable after a confidence period.
+- Migration script guards: quiescence checks (no cwd/exe under /nix, no nix processes), abort-before-destructive ordering, fstab rollback on mount failure.
+
+### Lane 3 — service cutover (dinit machines)
+
+**Convention**: unit commands point at `/home/crombo/.nix-profile/bin/<bin>` (profile path) rather than immutable store paths — stable across rebuilds (no manifest churn on version bumps), atomic generation flip on redeploy, and every affected service runs as root or crombo so home traversal is a non-issue. Redeploy flow: `nix copy` + `nix profile add` + `dinitctl reload/restart`.
+
+**Applied** (labctl apply — never-restart model: files installed, services untouched):
+
+| Machine | Units installed | Restart pending |
+|---|---|---|
+| jambo | riod, node-exporter† | riod, node-exporter |
+| ftw3 | riod, crabjar-supervisor‡ | riod, crabjar-supervisor |
+| lappy | riod, lappy-worker§ | riod, lappy-worker (on-demand) |
+| artix-box | riod | riod |
+
+† node-exporter: renderer defaults (smooth-recovery + logfile) upgrade jambo's minimal live unit to the fleet template; `/var/log/dinit` verified present.
+‡ supervisor unit edits need `dinitctl reload crabjar-supervisor` + restart (cached definition).
+§ lappy-worker is boot=false — cutover takes effect whenever it is next started on demand.
+
+Post-apply: **drift-fleet 5/5 clean** (artix-box 19, ftw3 13, jambo 9, lappy 10, sovnode 15 artifacts). Services keep running their cargo-built binaries until reboot or manual reload+restart.
+
+### Manifest corrections found en route (home-lab lab.toml)
+
+1. **Orphaned artix-box riod unit**: `command`/`boot`/`depends_on` keys with no table header — silently polluting lappy's `aur-rebuild-cron` section and leaving artix-box's live riod unit undeclared to render/drift/apply. Header restored; unit declared + cut over.
+2. **Stale jambo services.riod**: claimed "NOT deployed / do not probe" — contradicted increment 2's same-day deployment and `[riod].deployed_machines`. Corrected to running; socket path aligned with the live unit.
+3. **lappy hermes-gateway backfill**: live re-instrumented 2026-12-25 17:18 during the A2A mesh rejoin — new direct-binary unit (`/usr/bin/hermes gateway run`, run-as crombo, boot-linked) superseding the Dec-24 deliberate-unlink (stale wrapper). Manifest backfilled from live; a blind apply would have unlinked a working mesh node at next boot.
+4. **riod service-profile backfills** (on-target tuning, faithful-to-live): artix-box `llama-server-artix` (ram_mb 3072→6144, +ctx-size 65536 / yarn rope / alias) and lappy `llama-server-lappy` (+ctx-size 65536). Both edited on-target 2026-12-25; the manifest now owns the values.
+
+### Pending — sovnode (systemd lane)
+
+Native aarch64 `crabjar-worker` build running on sovnode (Pi5, max-jobs 4); a watcher notifies on completion → root + smoke → then native riod build. Correction to increment 8's scope note: **riod IS running on sovnode** (active systemd unit, Nov-11 binary, `/run/riod.sock` live) — the "sovnode has no riod" claim referred only to policy files. Once both closures land: cut over `systemd_units.crabjar-worker` + `systemd_units.riod` to profile paths via render/apply.
