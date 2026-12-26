@@ -312,3 +312,13 @@ Post-apply: **drift-fleet 5/5 clean** (artix-box 19, ftw3 13, jambo 9, lappy 10,
 ### Pending — sovnode (systemd lane)
 
 Native aarch64 `crabjar-worker` build running on sovnode (Pi5, max-jobs 4); a watcher notifies on completion → root + smoke → then native riod build. Correction to increment 8's scope note: **riod IS running on sovnode** (active systemd unit, Nov-11 binary, `/run/riod.sock` live) — the "sovnode has no riod" claim referred only to policy files. Once both closures land: cut over `systemd_units.crabjar-worker` + `systemd_units.riod` to profile paths via render/apply.
+
+### Post-reboot verification (2026-12-25 evening)
+
+jambo/ftw3/lappy/artix-box rebooted to activate the cutover. Results:
+
+- **Cutover confirmed live**: riod runs from `/nix/store/7mg3xjz2…-riod-0.1.1` on jambo, ftw3, artix-box; ftw3's supervisor worker runs from `/nix/store/f6sjbk8j…-crabjar-worker-0.14.1` with heartbeat established to the jambo conductor (`models=2 podman=true`).
+- **Rolecall**: 5/6 machines present, 25/25 services up (artix-box 9/9, ftw3 4/4, jambo 8/8, sovnode 4/4, pixel9a present). lappy absent — see below.
+- **jambo node-exporter boot race (fixed)**: the rendered unit's `logfile` directive made dinit open `/var/log/dinit/node-exporter.log` before the `@log` subvol was mounted → "could not be launched" at boot. The minimal live unit had no logfile; every fleet-template equivalent carries `depends-on = network.target`, which empirically lands after fstab mounts on this fleet (riod writes its ledger under /var/log and starts fine). Dependency added, re-applied; running instance started manually (port 9100 OK).
+- **ftw3 supervisor conductor-readiness race (recovered; hardening proposed)**: the worker exits 1 when no conductor accepts its initial heartbeat — at boot both conductors were still starting. Manual restart after conductors came up succeeded. smooth-recovery did not self-heal across the window. Hardening options: a `wait-for-conductor.sh` wrapper following the `wait-for-riod.sh` idiom (gates on TCP readiness, not just depends-on ordering), and/or worker-side retry/backoff instead of exit(1) — the latter is the true root fix in crabjar.
+- **lappy**: unreachable post-reboot (no LAN ARP response + tailnet timeout). No WoL MAC in manifest. History note (fleet-port-map.md): complete outbound TCP failure over WiFi previously resolved by moving to Ethernet; root cause unconfirmed (WiFi driver/firmware). Physical check needed: powered off / stuck boot / emergency shell / network-dead. If an emergency shell reports a `/nix` mount failure (unlikely — ftw3/artix-box booted fine with identical fstab patterns), comment the `/nix` line, reboot, and fix remotely afterward.
