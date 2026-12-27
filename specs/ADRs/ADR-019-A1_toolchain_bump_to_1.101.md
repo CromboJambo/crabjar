@@ -1,13 +1,26 @@
 ---
 id: ADR-019-A1
 title: Toolchain Bump 1.97.1 → 1.101.0 + candle-core 0.11 (zip vulnerability closure)
-status: Draft — proposed 2026-12-26, pending scheduling
+status: Draft — BLOCKED PREMISE (see execution findings); toolchain component decoupled as optional hygiene
 amends: ADR-019
 date: 2026-12-26
 see_also: [[ADR-019]], pesti specs/SECURITY-ZIP-VULNS.md
 ---
 
 # ADR-019-A1: Toolchain Bump to 1.101.0 (Draft)
+
+## Execution Findings (2026-12-26 — premise correction)
+
+Execution of this amendment's plan surfaced a dependency-trace error in its own context section, caught at the step-3 gate before any manifest edit shipped:
+
+**The candle-core 0.11 bump does NOT close the five Dependabot alerts.** `mistralrs-core 0.8.1` — the latest published release — pins candle-nn/candle-core to 0.10.x, keeping zip 7.4.0 in pesti's graph via `pesti-runner → mistralrs-core → candle-nn 0.10 → candle-core 0.10.2 → zip 7.4.0`. Verified empirically: bumping the direct candle deps to 0.11.1 yields *two* coexisting candle versions in `cargo tree` while the vulnerable branch survives — zero security gain.
+
+Consequences for this amendment:
+- **Security motivation collapses**: no manifest change available today clears the alerts short of forking mistralrs (rejected) or waiting for an upstream mistralrs release on candle 0.11. Resolution path corrected in pesti `specs/SECURITY-ZIP-VULNS.md` (Option A: track mistralrs; Option B: architectural — drop/replace mistralrs-core).
+- **Toolchain component decouples**: the 1.97.1 → 1.101.0 bump remains valid standalone drift hygiene (the pin dates from 2026-07-14; stable is now 1.101.0). Validation data point: pesti workspace `cargo check` under 1.101.0 passed clean (zero errors, routine unused-dep warnings only) with the candle stack still on 0.10.2. Whether to execute it as a standalone hygiene change is a separate decision — it no longer carries security urgency and would entail the full three-repo + nix closure + redeploy cycle described below.
+- **Prerequisite relationship preserved for later**: when mistralrs eventually migrates to candle 0.11, the toolchain bump (≥1.100) becomes mandatory in the same change — smallvec 2.x rides along either way. The execution plan below remains the correct mechanics for that day.
+
+**Disposition**: held pending operator decision — (a) execute toolchain bump as standalone hygiene now, (b) hold everything until mistralrs unblocks, or (c) open the architectural conversation about pesti's mistralrs dependency.
 
 ## Status
 
