@@ -15,6 +15,7 @@ use crate::guard_db::{GuardDb, GuardDbError};
 pub use crate::policy_types::{PolicyContext, PolicyEngine, PolicyResult};
 use crate::risk_config::RiskConfig;
 use crate::trust::TrustManager;
+use crate::verdict::{CheckId, Coverage, GateVerdict, SkipReason};
 
 mod command_risk;
 mod pid_trust;
@@ -62,62 +63,150 @@ impl<'a> ExecutionGate<'a> {
     /// to short-circuit with that result, or `None` to continue to the next check.
     /// If all checks pass, execution proceeds.
     pub fn check(&self, ctx: GateContext<'_>) -> Result<GateResult, GuardDbError> {
+        self.check_with_verdict(ctx)
+            .map(|(result, _verdict)| result)
+    }
+
+    /// Like [`check`](Self::check), but also returns the epistemic
+    /// [`GateVerdict`] recording which checks ran and which were skipped.
+    ///
+    /// Telemetry and trust updates should use this entry point: a bare
+    /// `Proceed` cannot distinguish "every applicable check ran and passed"
+    /// (`Proved`) from "proceeded with verification gaps" (`Bounded`). See
+    /// the `verdict` module for the taxonomy.
+    pub fn check_with_verdict(
+        &self,
+        ctx: GateContext<'_>,
+    ) -> Result<(GateResult, GateVerdict), GuardDbError> {
+        let mut cov = Coverage::new();
+
         // 1. Policy engine pre-check (if configured)
-        if let Some(result) = self.check_policy(&ctx)? {
-            return Ok(result);
+        if self.policy_engine.is_none() {
+            cov.skipped(CheckId::Policy, SkipReason::NotConfigured);
+        } else if let Some(result) = self.check_policy(&ctx)? {
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::Policy, &result),
+            ));
+        } else {
+            cov.ran(CheckId::Policy);
         }
 
-        // 2. Dry-run check
+        // 2. Dry-run check (always runs; short-circuits in dry-run mode)
         if let Some(result) = self.check_dry_run(&ctx) {
-            return Ok(result);
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::DryRun, &result),
+            ));
         }
+        cov.ran(CheckId::DryRun);
 
         // 3. Provenance verification: source_event_id must exist in action_requests
         if let Some(result) = self.check_provenance(&ctx)? {
-            return Ok(result);
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::Provenance, &result),
+            ));
         }
+        cov.ran(CheckId::Provenance);
 
         // 4. Confidence threshold
         if let Some(result) = self.check_confidence(&ctx) {
-            return Ok(result);
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::Confidence, &result),
+            ));
         }
+        cov.ran(CheckId::Confidence);
 
         // 5. Interruptibility check
         if let Some(result) = self.check_interruptibility(&ctx) {
-            return Ok(result);
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::Interruptibility, &result),
+            ));
         }
+        cov.ran(CheckId::Interruptibility);
 
         // 6. Trust layer check
         if let Some(result) = self.check_trust_layer(&ctx)? {
-            return Ok(result);
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::TrustLayer, &result),
+            ));
         }
+        cov.ran(CheckId::TrustLayer);
 
         // 7. PID trust check (Option B: per-process trust layers)
-        if let Some(result) = self.check_pid_trust(&ctx)? {
-            return Ok(result);
+        if ctx.pid.is_none() {
+            cov.skipped(
+                CheckId::PidTrust,
+                SkipReason::InputMissing("pid".to_string()),
+            );
+        } else if let Some(result) = self.check_pid_trust(&ctx)? {
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::PidTrust, &result),
+            ));
+        } else {
+            cov.ran(CheckId::PidTrust);
         }
 
         // 8. Scope isolation check
-        if let Some(result) = self.check_scope_isolation(&ctx) {
-            return Ok(result);
+        if ctx.scope.is_none() || ctx.target_scope.is_none() {
+            cov.skipped(
+                CheckId::ScopeIsolation,
+                SkipReason::InputMissing("scope/target_scope".to_string()),
+            );
+        } else if let Some(result) = self.check_scope_isolation(&ctx) {
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::ScopeIsolation, &result),
+            ));
+        } else {
+            cov.ran(CheckId::ScopeIsolation);
         }
 
-        // 9. Command risk assessment
-        if let Some(result) = self.check_command_risk(&ctx) {
-            return Ok(result);
+        // 9. Command risk assessment (always runs)
+        if let Some((result, risk)) = self.check_command_risk(&ctx) {
+            return Ok((
+                result.clone(),
+                GateVerdict::from_command_risk(&result, risk),
+            ));
         }
+        cov.ran(CheckId::CommandRisk);
 
         // 10. Domain allowlist check (if domains are known)
-        if let Some(result) = self.check_domain_allowlist(&ctx)? {
-            return Ok(result);
+        if ctx.domains.is_empty() {
+            cov.skipped(
+                CheckId::DomainAllowlist,
+                SkipReason::InputMissing("domains".to_string()),
+            );
+        } else if let Some(result) = self.check_domain_allowlist(&ctx)? {
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::DomainAllowlist, &result),
+            ));
+        } else {
+            cov.ran(CheckId::DomainAllowlist);
         }
 
-        // 11. Context budget check (Q12: wire in but leave pretty open)
-        if let Some(result) = self.check_context_budget(&ctx) {
-            return Ok(result);
+        // 11. Context budget check (only when both budget and fragment size are known)
+        if ctx.context_budget.is_none() || ctx.context_fragment_tokens.is_none() {
+            cov.skipped(
+                CheckId::ContextBudget,
+                SkipReason::InputMissing("context_budget/fragment_tokens".to_string()),
+            );
+        } else if let Some(result) = self.check_context_budget(&ctx) {
+            return Ok((
+                result.clone(),
+                GateVerdict::from_fired(CheckId::ContextBudget, &result),
+            ));
+        } else {
+            cov.ran(CheckId::ContextBudget);
         }
 
-        Ok(GateResult::Proceed)
+        Ok((GateResult::Proceed, cov.finish_proceed()))
     }
 
     /// Policy engine pre-check (if configured).
@@ -267,28 +356,36 @@ impl<'a> ExecutionGate<'a> {
         None
     }
 
-    /// Command risk assessment.
-    fn check_command_risk(&self, ctx: &GateContext<'_>) -> Option<GateResult> {
+    /// Command risk assessment. Returns the fired result alongside the assessed
+    /// risk level so the verdict mapping can distinguish `High` from
+    /// `Unauthorized` without re-assessing (single evaluation, no drift).
+    fn check_command_risk(&self, ctx: &GateContext<'_>) -> Option<(GateResult, CommandRisk)> {
         let risk = command_risk::assess_command_risk(ctx.command, &ctx.args, &self.risk_config);
         match risk {
-            CommandRisk::High => Some(GateResult::Interrupted {
-                reason: format!("High-risk command '{}' detected", ctx.command),
-            }),
+            CommandRisk::High => Some((
+                GateResult::Interrupted {
+                    reason: format!("High-risk command '{}' detected", ctx.command),
+                },
+                risk,
+            )),
             CommandRisk::Medium => {
                 debug!(
                     action = %ctx.action_type,
                     command = %ctx.command,
                     "Medium-risk command requires review"
                 );
-                Some(GateResult::Pending)
+                Some((GateResult::Pending, risk))
             }
             CommandRisk::Low => {
                 debug!(action = %ctx.action_type, "Low-risk command approved");
                 None
             }
-            CommandRisk::Unauthorized => Some(GateResult::Interrupted {
-                reason: "Unauthorized action: detection != authorization".to_string(),
-            }),
+            CommandRisk::Unauthorized => Some((
+                GateResult::Interrupted {
+                    reason: "Unauthorized action: detection != authorization".to_string(),
+                },
+                risk,
+            )),
         }
     }
 

@@ -56,6 +56,7 @@ pub mod scope;
 pub mod trust;
 pub mod trust_resolution;
 pub mod trust_types;
+pub mod verdict;
 
 // Policy engine — declarative policy abstraction (Option C: Hybrid)
 pub mod policy;

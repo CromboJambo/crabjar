@@ -38,6 +38,7 @@ Layer 1: substrate — low-level storage, may depend on layer 0 only.
 - `src/handoff.rs` — HandoffEnvelope contract types (Phase 2)
 - `src/schema.sql` — GuardDb schema definition
 - `src/types.rs` — domain types
+- `src/verdict.rs` — GateVerdict taxonomy: epistemically honest gate outcomes (Proved/Bounded/Violated/Deferred); `ExecutionGate::check_with_verdict` records which checks ran vs skipped so telemetry can never conflate "verified safe" with "nothing configured to check"
 
 ## Persistence Model
 
