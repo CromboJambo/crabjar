@@ -180,7 +180,7 @@ pub async fn handle_exec(
     // Use the real action request ID as source_event_id for provenance validation.
     // Arbitrary reason text cannot satisfy provenance — only IDs that exist in
     // action_requests table are accepted (ADR-044 redteam finding 1.2).
-    let gate_result = gate.check(crabjar_guard::GateContext {
+    let (gate_result, gate_verdict) = gate.check_with_verdict(crabjar_guard::GateContext {
         action_type: "exec",
         command,
         args: args.to_vec(),
@@ -197,6 +197,18 @@ pub async fn handle_exec(
         context_fragment_tokens: None,
     })?;
     eprintln!("DEBUG gate_result: {:?}", gate_result);
+
+    // Record the epistemic quality of this gate decision: telemetry must be able
+    // to tell "verified clean" (Proved) from "proceeded under partial
+    // verification" (Bounded). Trust reinforcement, when wired, must gate on
+    // `gate_verdict.is_verified_clean()`.
+    let verdict_json = serde_json::to_string(&gate_verdict).unwrap_or_else(|_| "{}".to_string());
+    flight_recorder.record_gate_verdict(
+        "exec-session",
+        "exec",
+        &verdict_json,
+        gate_verdict.is_verified_clean(),
+    );
 
     // Concierge layer: persist gate result to GuardDb
     let mut concierge = crabjar_guard::GateConcierge::default().with_db(guard_db.clone());

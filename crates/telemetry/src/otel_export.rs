@@ -139,6 +139,34 @@ impl OtelExporter {
         span.end();
     }
 
+    /// Record the epistemic quality of a gate decision as a trace span.
+    ///
+    /// `verdict_json` is the serialized gate verdict; `verified_clean` is true
+    /// only for fully-verified (`Proved`) outcomes. Consumers must not treat a
+    /// non-clean Proceed as "verified safe" — see crabjar-guard's `verdict`
+    /// module for the taxonomy.
+    pub fn record_gate_verdict(
+        &self,
+        session_id: &str,
+        action_type: &str,
+        verdict_json: &str,
+        verified_clean: bool,
+    ) {
+        let mut span = self
+            .tracer
+            .span_builder("crabjar.guard.verdict")
+            .with_kind(SpanKind::Internal)
+            .with_attributes(vec![
+                KeyValue::new("session.id", session_id.to_string()),
+                KeyValue::new("action.type", action_type.to_string()),
+                KeyValue::new("guard.verdict", verdict_json.to_string()),
+                KeyValue::new("guard.verified_clean", verified_clean),
+            ])
+            .start(&self.tracer);
+
+        span.end();
+    }
+
     /// Record a structured log event.
     pub fn record_log(
         &self,

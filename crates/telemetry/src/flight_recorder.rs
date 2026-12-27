@@ -108,6 +108,37 @@ impl<'a> FlightRecorder<'a> {
     ) {
     }
 
+    /// Record the epistemic verdict of a gate evaluation via OpenTelemetry
+    /// (no-op if OTel not enabled). `verdict_json` is the serialized gate
+    /// verdict (see crabjar-guard's `verdict` module); `verified_clean` is
+    /// `true` only for fully-verified (`Proved`) outcomes. Telemetry consumers
+    /// must use this to tell "verified safe" from "proceeded under partial
+    /// verification" — a Proceed without a verdict is not evidence of either.
+    #[cfg(feature = "otel")]
+    pub fn record_gate_verdict(
+        &self,
+        session_id: &str,
+        action_type: &str,
+        verdict_json: &str,
+        verified_clean: bool,
+    ) {
+        if let Some(otel) = &self.otel {
+            otel.record_gate_verdict(session_id, action_type, verdict_json, verified_clean);
+        }
+    }
+
+    /// Record the epistemic verdict of a gate evaluation (no-op when OTel
+    /// feature is disabled).
+    #[cfg(not(feature = "otel"))]
+    pub fn record_gate_verdict(
+        &self,
+        _session_id: &str,
+        _action_type: &str,
+        _verdict_json: &str,
+        _verified_clean: bool,
+    ) {
+    }
+
     /// Initialize the flight recorder database.
     pub fn init(&self) -> Result<(), FlightRecorderError> {
         init_db(self.conn)
