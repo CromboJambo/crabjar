@@ -1,0 +1,57 @@
+{
+  "name": "redox-podman",
+  "description": "Redox OS via redoxer toolchain in rootless Podman container (QEMU VM execution)",
+  "image": "docker.io/redoxos/redoxer",
+  "runtime": "podman",
+  "rootless": true,
+  "execution_mode": "qemu-vm-via-redoxer",
+  "persistence": {
+    "environment": "ephemeral",
+    "description": "Each execution creates a fresh temporary disk that is discarded after completion. No state carries over between executions.",
+    "implications": [
+      "Artifacts must be collected during the execution window",
+      "Use shared volumes or output streams for persistent results",
+      "Suitable for isolated, reproducible experiments; not for stateful workloads"
+    ]
+  },
+  "capabilities": {
+    "filesystem": true,
+    "processes": true,
+    "networking": "full",
+    "signals": "untested",
+    "env_vars": true,
+    "rust_stdlib": true,
+    "c_interop": true
+  },
+  "limitations": [
+    "~5s QEMU boot overhead per execution",
+    "No display (headless)",
+    "Redox-specific syscalls differ from Linux",
+    "Limited device access",
+    "Ephemeral environment — no persistence between executions"
+  ],
+  "error_handling_guidance": {
+    "timeout": "Increase timeout for first execution (includes image pull + QEMU boot). Subsequent executions are faster if image is cached.",
+    "artifact_loss": "Collect artifacts during execution, not after. Write to shared volumes or capture output streams directly.",
+    "network_errors": "Redox networking works but may have higher latency than host. Use appropriate timeouts for network operations.",
+    "filesystem_errors": "Temporary disk is small (~3GB). Avoid writing large files."
+  },
+  "use_cases": [
+    "Isolated agent execution",
+    "Reproducible experiment environments",
+    "Cross-OS compatibility testing for Rust programs",
+    "Testing Redox target compatibility"
+  ],
+  "tested": {
+    "date": "2026-11-01",
+    "results": {
+      "boot": true,
+      "rust_compile": true,
+      "rust_execute": true,
+      "filesystem_ops": true,
+      "process_spawn": true,
+      "tcp_networking": true,
+      "env_vars": true
+    }
+  }
+}
