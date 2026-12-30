@@ -34,7 +34,7 @@ pub async fn evaluate_security_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/security-hardening-evaluation.json",
+            "specs/CRITERIA/security-hardening-evaluation.json",
         ))
     })
     .await;

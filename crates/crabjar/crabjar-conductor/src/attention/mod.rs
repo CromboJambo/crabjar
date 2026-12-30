@@ -229,7 +229,7 @@ impl HybridDecisionLayer {
         }
 
         // Default criteria file for unknown sources
-        Ok("specs/criteria/autonomous-routing-evaluation.json".to_string())
+        Ok("specs/CRITERIA/autonomous-routing-evaluation.json".to_string())
     }
 
     /// Track access to an observation (updates decay score).

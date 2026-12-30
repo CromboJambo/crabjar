@@ -32,7 +32,7 @@ pub async fn propose_schema_change_handler(
         // Use JEV to evaluate schema change impact
         let rt = tokio::runtime::Handle::current();
         rt.block_on(
-            c.evaluate_decision(&observation, "specs/criteria/schema-change-evaluation.json"),
+            c.evaluate_decision(&observation, "specs/CRITERIA/schema-change-evaluation.json"),
         )
     })
     .await;

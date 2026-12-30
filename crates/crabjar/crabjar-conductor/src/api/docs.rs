@@ -40,7 +40,7 @@ pub async fn evaluate_documentation_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/documentation-quality-evaluation.json",
+            "specs/CRITERIA/documentation-quality-evaluation.json",
         ))
     })
     .await;

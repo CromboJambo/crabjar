@@ -32,7 +32,7 @@ pub async fn evaluate_compliance_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/compliance-automation-evaluation.json",
+            "specs/CRITERIA/compliance-automation-evaluation.json",
         ))
     })
     .await;

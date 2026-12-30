@@ -98,6 +98,6 @@ Record the actual outcome of a capacity adjustment to improve future JEV predict
 1. Add `CapacityEvaluationRequest` and `CapacityOutcomeRequest` types to api.rs
 2. Implement `evaluate_capacity_handler` using spawn_blocking + blocking_lock pattern
 3. Implement `record_capacity_outcome_handler` for learning from actual outcomes
-4. Create JEV criteria file: `specs/criteria/capacity-planning-evaluation.json`
+4. Create JEV criteria file: `specs/CRITERIA/capacity-planning-evaluation.json`
 5. Register routes in conductor API router
 6. Add unit tests for capacity evaluation and outcome recording

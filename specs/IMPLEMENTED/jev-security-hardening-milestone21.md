@@ -98,6 +98,6 @@ Record the actual outcome of a security hardening action to improve future JEV p
 1. Add `SecurityEvaluationRequest` and `SecurityOutcomeRequest` types to api.rs
 2. Implement `evaluate_security_handler` using spawn_blocking + blocking_lock pattern
 3. Implement `record_security_outcome_handler` for learning from actual outcomes
-4. Create JEV criteria file: `specs/criteria/security-hardening-evaluation.json`
+4. Create JEV criteria file: `specs/CRITERIA/security-hardening-evaluation.json`
 5. Register routes in conductor API router
 6. Add unit tests for security evaluation and outcome recording

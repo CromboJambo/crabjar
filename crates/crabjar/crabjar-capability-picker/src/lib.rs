@@ -7,7 +7,7 @@
 //!
 //! This crate sits **above** [`crabjar_tool_registry`] and the skills ecosystem; it
 //! projects them into a unified [`Capability`] model and never mutates either source.
-//! See `specs/IMPLemented/CAPABILITY-PICKER-SPEC.md` for the full design (archived 2026-12-23).
+//! See `specs/IMPLEMENTED/CAPABILITY-PICKER-SPEC.md` for the full design (archived 2026-12-23).
 //!
 //! Usage telemetry (the flywheel's capture half) lives in [`usage`] and [`stats`]:
 //! wire a [`usage::UsageSink`] via [`Picker::with_usage`] and every operation

@@ -32,7 +32,7 @@ pub async fn evaluate_upgrade_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/upgrade-impact-evaluation.json",
+            "specs/CRITERIA/upgrade-impact-evaluation.json",
         ))
     })
     .await;

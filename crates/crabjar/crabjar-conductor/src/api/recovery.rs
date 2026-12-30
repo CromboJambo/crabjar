@@ -30,7 +30,7 @@ pub async fn evaluate_recovery_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/disaster-recovery-evaluation.json",
+            "specs/CRITERIA/disaster-recovery-evaluation.json",
         ))
     })
     .await;

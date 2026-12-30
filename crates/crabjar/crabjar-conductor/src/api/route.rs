@@ -34,7 +34,7 @@ pub async fn decide_routing_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/autonomous-routing-evaluation.json",
+            "specs/CRITERIA/autonomous-routing-evaluation.json",
         ))
     })
     .await;

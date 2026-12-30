@@ -36,7 +36,7 @@ pub async fn propose_interface_optimization_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/interface-optimization-evaluation.json",
+            "specs/CRITERIA/interface-optimization-evaluation.json",
         ))
     })
     .await;

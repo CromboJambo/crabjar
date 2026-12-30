@@ -99,6 +99,6 @@ Record the actual outcome of a disaster recovery action to improve future JEV pr
 1. Add `DisasterRecoveryEvaluationRequest` and `DisasterRecoveryOutcomeRequest` types to api.rs
 2. Implement `evaluate_recovery_handler` using spawn_blocking + blocking_lock pattern
 3. Implement `record_disaster_recovery_outcome_handler` for learning from actual outcomes
-4. Create JEV criteria file: `specs/criteria/disaster-recovery-evaluation.json`
+4. Create JEV criteria file: `specs/CRITERIA/disaster-recovery-evaluation.json`
 5. Register routes in conductor API router
 6. Add unit tests for recovery evaluation and outcome recording

@@ -40,7 +40,7 @@ pub async fn evaluate_cost_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/cost-optimization-evaluation.json",
+            "specs/CRITERIA/cost-optimization-evaluation.json",
         ))
     })
     .await;

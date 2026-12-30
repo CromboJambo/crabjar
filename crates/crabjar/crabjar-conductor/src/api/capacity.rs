@@ -42,7 +42,7 @@ pub async fn evaluate_capacity_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/capacity-planning-evaluation.json",
+            "specs/CRITERIA/capacity-planning-evaluation.json",
         ))
     })
     .await;

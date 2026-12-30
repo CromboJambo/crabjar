@@ -76,7 +76,7 @@ Per "don't change anything yet" — these are noted for a future drift-governanc
 
 - **D1:** `specs/ACTIVE/MCP-INTEGRATION.md` says "Stage 1 complete; Stages 2–3 planned," but Stage 2–3 commits landed today (`9b839e4`, `daa6f8b`). It also describes a design (JSON config file) that diverges from `specs/ORCHESTRATOR-MCP-INTEGRATION-SPEC.md` (TOML config, prefixed tool names). Two overlapping MCP specs; unclear which is authoritative.
 - **D2:** riod's `AGENTS.md` phase table lists Phases 2/3 as "Planned," but its git log shows Phase 3.6 and 3.7 work committed.
-- **D3:** `specs/criteria/` contains kebab-case/snake_case duplicate pairs (`api-surface-documentation.json` vs `api_surface_documentation.json`; `error-handling-adequacy.json` vs `error_handling_adequacy.json`).
+- **D3:** `specs/CRITERIA/` contains kebab-case/snake_case duplicate pairs (`api-surface-documentation.json` vs `api_surface_documentation.json`; `error-handling-adequacy.json` vs `error_handling_adequacy.json`).
 - **D4:** `specs/README.md` declares the folder ADR-only (Nygard template), but it also holds feature specs and `ACTIVE/`/`PLANNING/` subdirs. The declared convention doesn't match practice.
 
 ---

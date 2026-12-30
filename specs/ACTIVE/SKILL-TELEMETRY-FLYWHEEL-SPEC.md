@@ -2,7 +2,7 @@
 
 Status: MVP implemented (2026-12-24, commit `076bda0`) — capture + stats live on CLI and MCP; phases 2–3 pending.
 Scope: New capture + analysis layer over the capability picker and MCP surface; `crabjar capability stats` CLI; usage-event storage. Additive — no change to picker selection behavior or the registry catalog.
-Prerequisites: `crabjar-capability-picker` (complete — archived spec in `specs/IMPLemented/CAPABILITY-PICKER-SPEC.md`), MCP capability tools (`de3851e`), `crates/telemetry` substrate (flight.db schema, DAGR span pipeline) available for phase 3.
+Prerequisites: `crabjar-capability-picker` (complete — archived spec in `specs/IMPLEMENTED/CAPABILITY-PICKER-SPEC.md`), MCP capability tools (`de3851e`), `crates/telemetry` substrate (flight.db schema, DAGR span pipeline) available for phase 3.
 
 ## §0 Problem
 

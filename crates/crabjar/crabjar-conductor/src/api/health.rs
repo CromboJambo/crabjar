@@ -28,7 +28,7 @@ pub async fn evaluate_health_handler(
         let c = conductor.blocking_lock();
         let rt = tokio::runtime::Handle::current();
         rt.block_on(
-            c.evaluate_decision(&observation, "specs/criteria/self-healing-evaluation.json"),
+            c.evaluate_decision(&observation, "specs/CRITERIA/self-healing-evaluation.json"),
         )
     })
     .await;

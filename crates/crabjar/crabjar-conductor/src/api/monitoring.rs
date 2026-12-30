@@ -29,7 +29,7 @@ pub async fn evaluate_monitoring_handler(
         let rt = tokio::runtime::Handle::current();
         rt.block_on(c.evaluate_decision(
             &observation,
-            "specs/criteria/monitoring-quality-evaluation.json",
+            "specs/CRITERIA/monitoring-quality-evaluation.json",
         ))
     })
     .await;

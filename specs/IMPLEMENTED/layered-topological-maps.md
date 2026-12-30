@@ -195,7 +195,7 @@ Output: Multi-resolution documentation that zooms from crate overview to functio
 Tasks:
 - [x] Define `EvaluationTarget` type in crabjar memory crate → `crabjar-conductor/src/decision/structural.rs`
 - [x] Adapt JEV three-tier flow for structured targets → `evaluate_structural_conditions()` + embedding fallback in `api.rs`
-- [x] Create test criteria files for error handling and ownership patterns → 3 production JSON files in `specs/criteria/`
+- [x] Create test criteria files for error handling and ownership patterns → 3 production JSON files in `specs/CRITERIA/`
 - [x] Integration test with pesti-structural-tokenizer output → `build_target()` function analyzes real source
 
 **Verification:** JEV can evaluate a folded span against a criteria file and return a structured decision. ✓
